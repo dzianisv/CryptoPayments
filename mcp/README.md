@@ -25,6 +25,9 @@ maps to a route the API actually exposes.
 | `finalize_invoice` | `POST /v1/invoices/:id/finalize` |
 | `void_invoice` | `POST /v1/invoices/:id/void` |
 | `list_events` | `GET /v1/events` |
+| `get_x402_payment_requirements` | x402 payer tool — no `/v1` route |
+| `pay_x402_resource` | x402 payer tool — no `/v1` route |
+| `x402_wallet_info` | x402 payer tool — no `/v1` route |
 
 Typical agent flow: `create_payment_intent` (or `create_invoice` →
 `add_invoice_line_item` → `finalize_invoice`) → `create_checkout_session`

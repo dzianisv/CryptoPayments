@@ -16,9 +16,10 @@ settle directly to your own wallet. Server integration is a REST API (`/v1/custo
 browser integration is one script tag (`agentlabs-pay.js`, served from the checkout host).
 
 **For AI agents:** the [`mcp/`](mcp/) package is an MCP server
-(`agentlabs-pay-mcp`, stdio transport) that exposes the API as 16 native
-tools — checkout sessions, payment intents, customers, invoices, events —
-for any MCP client. Build with `pnpm --filter agentlabs-pay-mcp build`,
+(`agentlabs-pay-mcp`, stdio transport) that exposes the API as 19 native
+tools — 16 API tools (checkout sessions, payment intents, customers,
+invoices, events) plus the 3 x402 payer tools listed under
+[x402 payments](#x402-payments) below — for any MCP client. Build with `pnpm --filter agentlabs-pay-mcp build`,
 run `node mcp/dist/index.js` with `AGENTLABS_PAY_API_KEY` set; see
 [mcp/README.md](mcp/README.md) for the client config and a worked example,
 and the [SDK page's MCP section](https://pay.agentlabs.cc/sdk#mcp) for the
