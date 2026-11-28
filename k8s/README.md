@@ -27,3 +27,45 @@ the Deployment rollout. Data move: restore a fresh `pg_dump -Fc` of the old
 DB (ns `openclawbot`) into the new Cluster before cutover; keep the old
 backend + DB running as rollback until the new service passes health,
 row-count and payment proofs.
+
+## Restore pitfall — re-own restored objects to the app role BEFORE first write
+
+`pg_restore --no-owner` (or any restore run as the superuser) leaves every
+restored object owned by `postgres`, not by the app role (`crypto-payments`).
+The backend then fails its first writes with
+`permission denied for table payment_intents` — in the T4 move this stranded
+two x402 settles on-chain with no DB record (settled, but
+`settlement_record_failed` in the API) before it was caught.
+
+After any restore into a fresh CNPG cluster, and BEFORE the backend's first
+write:
+
+1. Re-own every `public`-schema object to the app role. A blanket
+   `REASSIGN OWNED BY postgres TO "crypto-payments"` is blocked by CNPG
+   system objects, so re-own per object (run as the superuser):
+
+   ```sql
+   -- generate the ALTERs, then execute them (psql \gexec), e.g. for tables:
+   SELECT format('ALTER TABLE public.%I OWNER TO "crypto-payments";', tablename)
+   FROM pg_tables WHERE schemaname = 'public';
+   -- same shape for sequences (pg_sequences) and functions:
+   ALTER FUNCTION public.generate_prefixed_id(prefix text) OWNER TO "crypto-payments";
+   ALTER FUNCTION public.update_updated_at() OWNER TO "crypto-payments";
+   ```
+
+   In the T4 move this produced `alter-owner.sql`: `ALTER TABLE` for
+   `customers`, `invoices`, `invoice_line_items`, `payment_intents`,
+   `checkout_sessions`, `webhook_events`, plus `ALTER FUNCTION` for
+   `generate_prefixed_id(text)` and `update_updated_at()`.
+
+2. Prove the app-role write path with a rolled-back insert BEFORE re-running
+   any real payment (run as the app role / via the backend's `DATABASE_URL`):
+
+   ```sql
+   BEGIN;
+   INSERT INTO payment_intents (amount) VALUES (1);
+   ROLLBACK;
+   ```
+
+   The insert must succeed (the rollback discards it). Only then start the
+   backend and re-run the payment proof.
