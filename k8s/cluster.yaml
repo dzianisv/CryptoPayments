@@ -18,7 +18,7 @@
 # Deployment+Service -> IngressRoute cutover (see README.md in this dir).
 # #6101: self-hosted CryptoPayments database — CNPG Cluster on the
 # control-plane k3s cluster (openclaw-k3s-controlplane), namespace
-# `openclawbot`, alongside the bot's own `openclawbot-db-cp` Cluster.
+# `cryptopayments`.
 # Replaces the paid Supabase project krjbwbvmrpazdmmjstzo (crypto-payments
 # Edge Function). The free-tier Supabase project keeps ONLY doc-chat
 # (docs/ai-docs-chat.md) — see the keepalive workflow.
@@ -77,10 +77,12 @@ spec:
   # This cluster's OWN WAL archiving writes under the `crypto-payments-db`
   # server name — explicit, not defaulted, so a future rename of this Cluster
   # object can never silently collide with another server's archive path the
-  # way the original openclawbot-db incident did. `barmanObjectName` is the
-  # SHARED control-plane ObjectStore (k8s/cnpg-controlplane/objectstore.yaml,
-  # name openclawbot-db-backup, same bucket/prefix) — no second ObjectStore
-  # is created for this cluster; the plugin references the existing one.
+  # way the original openclawbot-db incident did. `barmanObjectName` names
+  # the ObjectStore copy in THIS namespace (objectstore.yaml in this dir,
+  # name openclawbot-db-backup, same bucket/prefix as the shared control-plane
+  # ObjectStore): the barman plugin resolves the ObjectStore in the Cluster's
+  # own namespace, so this PR adds the in-namespace copy and the plugin
+  # references that copy — it cannot reference the openclawbot-namespace one.
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true

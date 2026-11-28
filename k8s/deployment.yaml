@@ -26,32 +26,24 @@
 # The image is published by the CryptoPayments repo's GHCR workflow
 # (.github/workflows/docker.yml there) as
 # ghcr.io/dzianisv/crypto-payments:<merge-commit-SHA> on push to ITS main.
-# RE-PINNED 2026-11-27: pin = dzianisv/CryptoPayments PR #15 (AgentPod
-# #6451 — x402 payments integration: POST /x402/checkout + MCP payer
-# tools) merge commit 38a242cec2ee3c9426f594ebe99cc041c0f05f3c (merged
-# 2026-11-27). This pin also turns the x402 gate ON (X402_ENABLED=true
-# below): the route's defaults stay testnet — network eip155:84532
-# (Base Sepolia), facilitator https://x402.org/facilitator, price 10000
-# atomic (0.01 USDC), payTo = WALLET_BASE_SEPOLIA from the secret. Base
-# mainnet stays fail-closed in code until the owner provisions the CDP
-# facilitator (see src/config.ts in the CryptoPayments repo).
-# RE-PINNED 2026-11-16: pin = dzianisv/CryptoPayments PR #5 (AgentPod
-# #6142 — verifier canonical omitted deploymentType, bot checkout intents
-# 401'd) merge commit 77cd9eb8b117b517c76d68e87def914c774c91a8 (merged
-# 2026-11-16); publish verified — docker.yml run 43916366915 SUCCESS.
-# Image digest (GitHub Packages API, 2026-11-16 — package version
-# 1575351514; the package is public, as the anonymous cluster pull
-# requires):
-# sha256:e84902ed8f6c21a2ca0edf7333f36a34bf886e36c228ff5683ce004312a3109a
-# Previous pin (2026-11-14): d3dc921fb63430cac08c36525b3a68db5b80221f
-# (dzianisv/CryptoPayments PR #3, aUSD eth_sepolia config), digest
-# sha256:3c056b4f490ac6cf299885e66f53a0fede9ccbfad782685bc4a70b9c4d7c497d.
-# The deploy step refuses to apply this Deployment when the pinned tag is
-# not yet published in GHCR (it skips with a loud log instead of failing
-# the deploy on ImagePullBackOff).
+# CURRENT PIN (the live image, proven in the platform #416 T4 move):
+# ghcr.io/dzianisv/crypto-payments:01b69c22a568dc06568b081d1620681849bc6eb6
+# - the image the backend runs in ns cryptopayments today (health, x402 and
+# legacy payment proofs on VibeTechnologies/platform#416). It includes the
+# x402 gate (PR #15, AgentPod #6451: POST /x402/checkout + MCP payer tools),
+# which this Deployment turns ON (X402_ENABLED=true below): the route
+# defaults stay testnet - network eip155:84532 (Base Sepolia), facilitator
+# https://x402.org/facilitator, price 10000 atomic (0.01 USDC), payTo =
+# WALLET_BASE_SEPOLIA from the secret. Base mainnet stays fail-closed in
+# code until the owner provisions the CDP facilitator (see src/config.ts).
+# Before applying this Deployment manually, verify the pinned tag is
+# published in GHCR (the package is public; the cluster pulls anonymously)
+# - applying an unpublished tag leaves the pods in ImagePullBackOff. That
+# check used to live in the retired AgentPod "Deploy crypto-payments"
+# step; there is no CI guard for it anymore.
 #
 # ── Secrets (operator-created at pre-work — NOT synced by deploy.yml) ───────
-# `crypto-payments-secret` (ns default) holds the app config, copied from
+# `crypto-payments-secret` (ns cryptopayments) holds the app config, copied from
 # the current Supabase function env at pre-work: API_KEY, CALLBACK_SECRET,
 # TELEGRAM_BOT_TOKEN, WALLET_BASE, WALLET_ETH, WALLET_TON, WALLET_SOL,
 # WALLET_BASE_SEPOLIA, WALLET_ETH_SEPOLIA, PRICE_BYOK (=5 — the deployment

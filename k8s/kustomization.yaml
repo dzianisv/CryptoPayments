@@ -22,16 +22,17 @@
 # schema-apply Job (vendored schema.sql via configMapGenerator), the API
 # Deployment + Service, and the public IngressRoute.
 #
-#   kustomize build k8s/crypto-payments | kubectl apply -f -
+#   kustomize build k8s/ | kubectl apply -f -
 #   (against KUBECONFIG=~/.kube/openclaw-k3s-controlplane.yaml)
 #
-# The deploy pipeline does NOT apply this overlay raw: the "Deploy
-# crypto-payments" step in .github/workflows/deploy.yml builds it,
-# substitutes __CONTROLPLANE_IP__ (see ingressroute.yaml), applies it, then
-# waits for Cluster Ready → Job complete → Deployment rollout, in that
-# order. Do NOT add this overlay to k8s/bot-controlplane/kustomization.yaml
-# — the bot overlay applies on every deploy with no ordering waits, and the
-# crypto Cluster/Job need the waits.
+# No CI deploy pipeline applies this overlay: the old AgentPod "Deploy
+# crypto-payments" step in VibeTechnologies/AgentPod deploy.yml was
+# retired with the move (platform #416 T4). Apply it manually per README.md
+# in this dir: build it, substitute __CONTROLPLANE_IP__ (see
+# ingressroute.yaml), apply it, then wait for Cluster Ready, Job complete,
+# Deployment rollout, in that order. Do NOT fold this overlay into the
+# AgentPod bot overlay - that overlay applies on every bot deploy with no
+# ordering waits, and the crypto Cluster/Job need the waits.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -47,13 +48,14 @@ resources:
 
 configMapGenerator:
   - name: crypto-payments-schema
-    # #6072: pin the generated ConfigMap to namespace openclawbot, the
-    # namespace the schema-apply Job is pinned to. A generated ConfigMap
-    # carries no namespace of its own, and the deploy step applies the
-    # build with kubectl apply -f (no -n), so it landed in the context
-    # default (default) and the Job pod FailedMount-ed it. Pin it here,
-    # per-generator; deliberately NOT a top-level namespace: transformer,
-    # which would move Deployment/Service/IngressRoute out of default.
+    # #6072: pin the generated ConfigMap to namespace cryptopayments, the
+    # namespace the schema-apply Job is pinned to (all resources live in ns
+    # cryptopayments since the T4 move). A generated ConfigMap carries no
+    # namespace of its own, and the build is applied with kubectl apply -f
+    # (no -n), so unpinned it landed in the context default (default) and
+    # the Job pod FailedMount-ed it. Pin it here, per-generator;
+    # deliberately NOT a top-level namespace: transformer, which would move
+    # Deployment/Service/IngressRoute out of cryptopayments.
     namespace: cryptopayments
     # #6072: pin the plain name. Without disableNameSuffixHash the
     # generator creates crypto-payments-schema-<hash>, but the
