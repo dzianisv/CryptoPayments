@@ -1,0 +1,30 @@
+# Copy of the shared ObjectStore for ns cryptopayments: the CNPG barman-cloud plugin resolves the ObjectStore in the Cluster's own namespace, so the new cluster cannot reference the openclawbot-namespace object. Same bucket/credentials; the new Cluster archives under serverName crypto-payments-db-cryptopayments, a disjoint path from the old cluster's crypto-payments-db.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: openclawbot-db-backup
+  namespace: cryptopayments
+spec:
+  configuration:
+    data:
+      compression: gzip
+    destinationPath: s3://openclawbot-db-backups/cnpg
+    endpointURL: https://idrkxa3qsjk8.compat.objectstorage.us-ashburn-1.oraclecloud.com
+    s3Credentials:
+      accessKeyId:
+        key: ACCESS_KEY_ID
+        name: cnpg-backup-s3
+      secretAccessKey:
+        key: ACCESS_SECRET_KEY
+        name: cnpg-backup-s3
+    wal:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+    - name: AWS_REQUEST_CHECKSUM_CALCULATION
+      value: when_required
+    - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+      value: when_required
+    logLevel: info
+    retentionPolicyIntervalSeconds: 1800
+  retentionPolicy: 14d

@@ -1,0 +1,21 @@
+# #6101: ClusterIP Service for the self-hosted CryptoPayments API.
+# Internal only: the public route is the Traefik IngressRoute
+# (ingressroute.yaml). No NodePort, no LoadBalancer — the database port
+# 5432 must never be exposed outside the cluster (enforced by
+# tests/invariants/cnpg-decommissioned-dataplane-db.test.ts).
+apiVersion: v1
+kind: Service
+metadata:
+  name: crypto-payments
+  namespace: cryptopayments
+  labels:
+    app: crypto-payments
+spec:
+  type: ClusterIP
+  selector:
+    app: crypto-payments
+  ports:
+    - name: http
+      port: 3003
+      targetPort: http
+      protocol: TCP
