@@ -1,0 +1,78 @@
+# #6101: one-shot schema apply for the CryptoPayments Cluster.
+#
+# Applies the vendored schema.sql (kustomization.yaml's configMapGenerator
+# turns it into the `crypto-payments-schema` ConfigMap) with psql against
+# the Cluster RW service, AFTER the Cluster is Ready (the deploy step waits
+# for that) and BEFORE the service Deployment rolls out.
+#
+# ── Why --single-transaction ─────────────────────────────────────────────────
+# schema.sql is NOT statement-idempotent: CREATE TRIGGER and CREATE POLICY
+# have no IF NOT EXISTS, so a second apply of a half-applied schema fails.
+# --single-transaction wraps the whole file in one BEGIN/COMMIT, so ANY
+# failure rolls the entire apply back and a retry starts from zero. The only
+# realistic first-apply failure is DB-not-ready, which happens before any
+# statement runs — but the transaction makes even a mid-file failure safe.
+# Do NOT remove --single-transaction without making every statement
+# idempotent first.
+#
+# ── Job lifecycle ────────────────────────────────────────────────────────────
+# A completed Job is never re-run: `kubectl apply` of an unchanged Job is a
+# no-op, so later deploys skip straight past it. A FAILED Job is deleted by
+# the deploy step before re-applying (never a Complete one) — see
+# .github/workflows/deploy.yml "Deploy crypto-payments".
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: crypto-payments-schema-apply
+  namespace: cryptopayments
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: psql
+          # Match the pinned Cluster major version (cluster.yaml imageName)
+          # so psql's wire format is guaranteed compatible.
+          image: ghcr.io/cloudnative-pg/postgresql:17
+          env:
+            - name: PGHOST
+              # Operator-managed ClusterIP Service for this cluster's
+              # primary: `<cluster-name>-rw` = `crypto-payments-db-rw`.
+              value: crypto-payments-db-rw
+            - name: PGPORT
+              value: "5432"
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-payments-db-app
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-payments-db-app
+                  key: password
+            # Pinned literally (NOT the `dbname` key of
+            # crypto-payments-db-app — that key is the CNPG bootstrap
+            # database name, which here IS crypto_payments by construction,
+            # but the literal pin keeps the dump target from ever drifting
+            # if the bootstrap is ever re-done under a different name).
+            - name: PGDATABASE
+              value: crypto_payments
+          command:
+            - psql
+            - --single-transaction
+            - -v
+            - ON_ERROR_STOP=1
+            - -f
+            - /schema/schema.sql
+          volumeMounts:
+            - name: schema
+              mountPath: /schema
+              readOnly: true
+      volumes:
+        - name: schema
+          configMap:
+            # Name rewritten by kustomize to the hashed ConfigMap the
+            # configMapGenerator in kustomization.yaml produces.
+            name: crypto-payments-schema

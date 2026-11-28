@@ -1,0 +1,48 @@
+# #6101: public route for the self-hosted CryptoPayments API.
+#
+# Host `crypto-payments.agentpod.agentlabs.cc` is a TWO-label subdomain, so
+# the cluster's *.agentlabs.cc wildcard (controlplane-wildcard-tls) does NOT
+# cover it (AGE-1480) — TLS uses the dedicated per-host Certificate
+# `crypto-payments-agentpod-agentlabs-tls` (k8s/bot-controlplane/
+# certificates.yaml), issued via DNS-01 by the letsencrypt-prod
+# ClusterIssuer. The Certificate is applied by the "Deploy bot" step, which
+# runs before the "Deploy crypto-payments" step that applies this file.
+#
+# DNS is declarative: this route carries BOTH an
+# `external-dns.alpha.kubernetes.io/hostname` AND an
+# `external-dns.alpha.kubernetes.io/target` annotation — external-dns
+# (--provider=cloudflare) is what actually creates/updates the DNS record.
+# The /target annotation is NOT optional: external-dns v0.16.1's
+# traefik-proxy source cannot derive a target for an IngressRoute on its
+# own, and --default-targets is NOT applied to that source. Without /target
+# external-dns silently creates NOTHING — no error, no event, a
+# green-looking deploy with zero DNS.
+#
+# __CONTROLPLANE_IP__ is substituted by the "Deploy crypto-payments" step
+# in .github/workflows/deploy.yml from `vars.CONTROL_PLANE_SSH_HOST`
+# (169.58.222.249), failing closed on an unset var or a remaining
+# placeholder — the same substitution deploy-services.sh does for the bot
+# overlay. deploy.yml does NOT substitute it for the bot overlay (the
+# sibling routes carry the literal placeholder and survive only because
+# their DNS records pre-exist); a NEW host cannot rely on that, so this
+# overlay substitutes at deploy time. Do NOT "simplify" this to the
+# literal IP: the repo variable is the single source of truth for the
+# control-plane address.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: crypto-payments-agentlabs
+  namespace: cryptopayments
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: crypto-payments.agentpod.agentlabs.cc
+    external-dns.alpha.kubernetes.io/target: __CONTROLPLANE_IP__
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`crypto-payments.agentpod.agentlabs.cc`)
+      services:
+        - name: crypto-payments
+          port: 3003
+  tls:
+    secretName: crypto-payments-agentpod-agentlabs-tls

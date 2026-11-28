@@ -1,0 +1,35 @@
+# #6101: daily base backup of the CryptoPayments CNPG cluster, 03:30 UTC.
+# Same convention as the bot's openclawbot-db-cp-backup
+# (k8s/cnpg-controlplane/scheduled-backup.yaml) — same schedule, same method.
+# WAL with no base backup is NOT restorable; this is the recovery point.
+#
+# ── Invariants (do not "simplify" these) ─────────────────────────────────────
+# * `spec.cluster.name` MUST match cluster.yaml's `metadata.name`. The
+#   cnpg-backup-coverage watchdog (scripts/check-cnpg-backup-coverage.ts)
+#   fails the build on any ScheduledBackup whose target cluster does not
+#   exist, which is exactly the shape of the 2026-08-30 incident (a rename
+#   that left the backup pointing at a nonexistent cluster, silently never
+#   firing). That check is unconditional and cannot be waived by the
+#   backup-exempt annotation.
+# * CNPG ScheduledBackup cron has SIX fields (seconds first), unlike the
+#   five-field CronJob schedule. "0 30 3 * * *" is 03:30:00 UTC daily.
+# * PRE-WORK (operator, before cutover): trigger this backup's FIRST base
+#   backup by hand after the Cluster is Ready — a ScheduledBackup only fires
+#   on its next schedule tick, and the cutover must not run with zero base
+#   backups behind it. Record the first successful backup in the #6101
+#   Stage 3 done comment / PR body.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  # Named after the cluster it backs up, so a future rename is an obvious diff
+  # here rather than a silent no-op in the cluster.
+  name: crypto-payments-db-backup
+  namespace: cryptopayments
+spec:
+  cluster:
+    name: crypto-payments-db
+  schedule: "0 30 3 * * *"
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
