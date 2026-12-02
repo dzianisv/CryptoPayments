@@ -164,6 +164,12 @@ spec:
                   key: password
             - name: DATABASE_URL
               value: "postgresql://$(DB_USER):$(DB_PASSWORD)@crypto-payments-db-rw.cryptopayments.svc.cluster.local:5432/crypto_payments"
+            # Checkout session URLs are built from BASE_URL (src/config.ts).
+            # The code default pay.openclaw.ai does not resolve — sessions
+            # handed users a dead host (AgentPod#6793). The live SPA host
+            # is pay.agentlabs.cc.
+            - name: BASE_URL
+              value: "https://pay.agentlabs.cc"
           # /api/health pings the database and returns 503 when it is
           # unreachable, so both probes reflect genuine serving readiness.
           # Startup probe: the first pull + Node start can take a while on
