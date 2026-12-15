@@ -81,7 +81,10 @@ export function loadConfig(): Config {
       sol: env("RPC_SOL", "https://api.mainnet-beta.solana.com"),
       ton: env("RPC_TON", "https://toncenter.com/api/v3"),
       base_sepolia: env("RPC_BASE_SEPOLIA", "https://sepolia.base.org"),
-      eth_sepolia: env("RPC_ETH_SEPOLIA", "https://rpc.sepolia.org"),
+      // https://rpc.sepolia.org now 404s JSON-RPC POSTs (Apache) — verified
+      // live 2026-12-15 from the cryptopayments pod (#6210 step 27). Env override
+      // RPC_ETH_SEPOLIA still wins.
+      eth_sepolia: env("RPC_ETH_SEPOLIA", "https://ethereum-sepolia-rpc.publicnode.com"),
     },
     prices: {
       // byok first: PRICE_BYOK=5 in the new deployment; PRICE_STARTER is only
