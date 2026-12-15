@@ -13,7 +13,7 @@ Layout (one namespace, `cryptopayments`):
 | `cluster.yaml` | CNPG Cluster `crypto-payments-db`, DB `crypto_payments`, WAL serverName `crypto-payments-db-cryptopayments` |
 | `scheduled-backup.yaml` | Daily 03:30 UTC base backup |
 | `schema-apply-job.yaml` + `schema.sql` | One-shot schema apply (fresh installs; a restored DB already carries the schema) |
-| `deployment.yaml` | Backend `crypto-payments`, image `ghcr.io/dzianisv/crypto-payments:01b69c22a568dc06568b081d1620681849bc6eb6` |
+| `deployment.yaml` | Backend `crypto-payments`, image `ghcr.io/dzianisv/crypto-payments:929f68743a4572d34515e73090e29946c2fa48f8` |
 | `service.yaml` | ClusterIP `crypto-payments:3003` |
 | `ingressroute.yaml` | Traefik route for `crypto-payments.agentpod.agentlabs.cc` (deploy-time `__CONTROLPLANE_IP__` substitution, as before) |
 

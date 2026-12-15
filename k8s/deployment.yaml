@@ -26,10 +26,11 @@
 # The image is published by the CryptoPayments repo's GHCR workflow
 # (.github/workflows/docker.yml there) as
 # ghcr.io/dzianisv/crypto-payments:<merge-commit-SHA> on push to ITS main.
-# CURRENT PIN (the live image, proven in the platform #416 T4 move):
+# CURRENT PIN (main 929f68743a4572d34515e73090e29946c2fa48f8, #24):
+# ghcr.io/dzianisv/crypto-payments:929f68743a4572d34515e73090e29946c2fa48f8
+# Rollback pin:
 # ghcr.io/dzianisv/crypto-payments:01b69c22a568dc06568b081d1620681849bc6eb6
-# - the image the backend runs in ns cryptopayments today (health, x402 and
-# legacy payment proofs on VibeTechnologies/platform#416). It includes the
+# It includes the
 # x402 gate (PR #15, AgentPod #6451: POST /x402/checkout + MCP payer tools),
 # which this Deployment turns ON (X402_ENABLED=true below): the route
 # defaults stay testnet - network eip155:84532 (Base Sepolia), facilitator
@@ -80,8 +81,8 @@ spec:
     spec:
       containers:
         - name: crypto-payments
-          # Pinned to the CryptoPayments PR #15 merge commit — see the header.
-          image: ghcr.io/dzianisv/crypto-payments:01b69c22a568dc06568b081d1620681849bc6eb6
+          # Pinned to main 929f68743a4572d34515e73090e29946c2fa48f8 — see the header.
+          image: ghcr.io/dzianisv/crypto-payments:929f68743a4572d34515e73090e29946c2fa48f8
           imagePullPolicy: IfNotPresent
           command: ["node", "dist/server.js"]
           ports:
