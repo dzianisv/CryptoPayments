@@ -29,7 +29,7 @@ move (platform #416); the manifests now live in this repo's `k8s/`.
 - **Backend manifest (this repo, `k8s/`):** `k8s/deployment.yaml` —
   Deployment `crypto-payments` in namespace `cryptopayments`, image pinned
   to a CryptoPayments commit SHA (currently
-  `ghcr.io/dzianisv/crypto-payments:01b69c22a568dc06568b081d1620681849bc6eb6`),
+  `ghcr.io/dzianisv/crypto-payments:929f68743a4572d34515e73090e29946c2fa48f8`),
   container port 3003. `docker.yml` publishes a new tag on push to `main`.
   It does not roll the Deployment. Nothing in this repo's workflows, and
   nothing in `VibeTechnologies/infra`, applies `k8s/`. `k8s/kustomization.yaml`
