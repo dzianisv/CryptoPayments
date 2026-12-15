@@ -28,6 +28,26 @@ DB (ns `openclawbot`) into the new Cluster before cutover; keep the old
 backend + DB running as rollback until the new service passes health,
 row-count and payment proofs.
 
+## Schema changes after the first apply
+
+`schema-apply-job.yaml` runs once. A completed Job is not re-run, and
+`schema.sql` will not alter CHECKs on tables that already exist. SQL in
+`supabase/migrations/` is not applied by this overlay or by any workflow in
+this repo. Apply a later migration with `psql` against database
+`crypto_payments` (Cluster `crypto-payments-db`, pod `crypto-payments-db-1`
+while `spec.instances` is 1) after `pg_dump`. Take the dump before the
+migration. The aUSD / `eth_sepolia` widen is
+`supabase/migrations/20261215120000_add_eth_sepolia_ausd.sql`; its reverse is
+`supabase/rollbacks/20261215120000_add_eth_sepolia_ausd.down.sql`. Rolling
+the API image does not apply that SQL. Confirm the live constraint names
+before running it:
+
+```sql
+SELECT conname, pg_get_constraintdef(oid)
+FROM pg_constraint
+WHERE conrelid = 'public.payment_intents'::regclass AND contype = 'c';
+```
+
 ## Restore pitfall — re-own restored objects to the app role BEFORE first write
 
 `pg_restore --no-owner` (or any restore run as the superuser) leaves every

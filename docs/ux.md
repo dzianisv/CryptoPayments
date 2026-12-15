@@ -36,15 +36,13 @@ User picks a blockchain network:
 | Solana        | Phantom         | —          |                |
 | TON           | TonConnect      | —          |                |
 | Base Sepolia  | Any EVM wallet  | `0x14a34`  | Testnet only   |
+| Ethereum Sepolia | Any EVM wallet | `0xaa36a7` | Testnet only |
 
-**Testnet visibility**: Base Sepolia is hidden by default. Only shown when URL contains `?test=true`. This prevents end users from accidentally selecting a testnet.
+**Testnet visibility**: Base Sepolia and Ethereum Sepolia are hidden by default. Only shown when URL contains `?test=true`. This prevents end users from accidentally selecting a testnet.
 
 ### Step 2 — Choose Token
 
-- **USDC** (default)
-- **USDT**
-
-Both are 6 decimals on all chains.
+The SPA picker offers USDC (default) and USDT. It does not offer aUSD. What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
 
 ### Step 3 — Connect Wallet & Pay
 
@@ -97,6 +95,19 @@ API verifies on-chain, sends webhook to OpenClawBot, returns `{ payment: { statu
 Page shows success state. If opened from Telegram, auto-closes after 3 seconds via `tg.close()`.
 
 ## API Endpoints (consumed by SPA)
+
+`POST /api/payment` accepts a `chainId` and `token` only in these pairs (the check in `src/server.ts`). An omitted `token` defaults to `usdt`. `ausd` on any other chain, and any other token value, is `400 {"error":"token must be usdt or usdc"}`.
+
+| `chainId` | Accepted `token` |
+|---|---|
+| `base` | `usdt`, `usdc` |
+| `eth` | `usdt`, `usdc` |
+| `ton` | `usdt`, `usdc` |
+| `sol` | `usdt`, `usdc` |
+| `base_sepolia` | `usdt`, `usdc` |
+| `eth_sepolia` | `usdt`, `usdc`, `ausd` |
+
+`base_sepolia` and `eth_sepolia` USDT contract entries are `0x`, so `usdt` passes the check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals.
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|

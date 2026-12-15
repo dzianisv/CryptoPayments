@@ -1,6 +1,6 @@
 import { createPublicClient, http, parseAbiItem, type Address, formatUnits } from "viem";
 import { base, baseSepolia, mainnet, sepolia } from "viem/chains";
-import type { ChainId, Config } from "./config.js";
+import type { ChainId, Config, TokenId } from "./config.js";
 import { TOKEN_ADDRESSES } from "./config.js";
 
 /** ERC-20 Transfer event signature */
@@ -16,14 +16,15 @@ export interface VerifiedTransfer {
   /** Human-readable USD amount */
   amountUsd: number;
   /** Which token was transferred */
-  token: "usdt" | "usdc";
+  token: TokenId;
   blockNumber: number;
   txHash: string;
 }
 
 /**
  * Verify an ERC-20 stablecoin transfer on Base or Ethereum.
- * Checks that the tx contains a Transfer event to our wallet for USDT or USDC.
+ * Checks that the tx contains a Transfer event to our wallet for USDT, USDC,
+ * or (Ethereum Sepolia only) aUSD. All three use 6 decimals.
  */
 export async function verifyEvmTransfer(
   txHash: string,
@@ -56,14 +57,17 @@ export async function verifyEvmTransfer(
   const tokens = TOKEN_ADDRESSES[chainId];
   const usdtAddress = tokens.usdt.toLowerCase();
   const usdcAddress = tokens.usdc.toLowerCase();
+  // aUSD is mapped only on eth_sepolia. An empty address must not match a log.
+  const ausdAddress = tokens.ausd?.toLowerCase() ?? "";
 
   for (const log of receipt.logs) {
     const contractAddress = log.address.toLowerCase();
 
     // Check if this log is from a known stablecoin
-    let token: "usdt" | "usdc" | null = null;
+    let token: TokenId | null = null;
     if (contractAddress === usdtAddress) token = "usdt";
     else if (contractAddress === usdcAddress) token = "usdc";
+    else if (ausdAddress && contractAddress === ausdAddress) token = "ausd";
     else continue;
 
     // Check if it matches the Transfer event signature

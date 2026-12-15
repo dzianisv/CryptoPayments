@@ -135,6 +135,7 @@ describe("Server API", () => {
       // Spot-check known contract addresses
       expect(body.tokens.base.usdc).toBe("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
       expect(body.tokens.base_sepolia.usdc).toBe("0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+      expect(body.tokens.eth_sepolia.ausd).toBe("0xfCCfda616e5107AC579712C5A461397f88e8e3f2");
     });
   });
 
@@ -631,6 +632,121 @@ describe("Server API", () => {
       const body = await res.json();
       expect(body.payment.status).toBe("verified");
       expect(body.payment.plan_id).toBe("max");
+    });
+
+    it("accepts ausd only together with eth_sepolia", async () => {
+      mockedVerifyTransfer.mockResolvedValueOnce({
+        from: "0xSender",
+        to: "0xTestEthWallet",
+        amountRaw: "5000000",
+        amountUsd: 5,
+        token: "ausd",
+        blockNumber: 12345,
+        txHash: "0xausd_sepolia",
+      });
+
+      const res = await app.request("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txHash: "0xausd_sepolia",
+          chainId: "eth_sepolia",
+          token: "ausd",
+          idType: "tg",
+          uid: "42",
+          plan: "byok",
+          amountUsd: "5.00",
+          apiKey: "test-api-key",
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.payment.status).toBe("verified");
+      expect(body.payment.token).toBe("ausd");
+      expect(body.payment.chain_id).toBe("eth_sepolia");
+      expect(body.payment.plan_id).toBe("byok");
+    });
+
+    it("rejects ausd on a chain other than eth_sepolia", async () => {
+      const res = await app.request("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txHash: "0xausd_on_base",
+          chainId: "base",
+          token: "ausd",
+          idType: "tg",
+          uid: "42",
+          plan: "byok",
+          apiKey: "test-api-key",
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error).toBe("token must be usdt or usdc");
+      expect(mockedVerifyTransfer).not.toHaveBeenCalled();
+    });
+
+    it("keeps usdt and usdc accepted, including on eth_sepolia", async () => {
+      const cases = [
+        ["base", "usdt", "0xusdt_base_unchanged"],
+        ["base", "usdc", "0xusdc_base_unchanged"],
+        ["eth_sepolia", "usdt", "0xusdt_sepolia_unchanged"],
+        ["eth_sepolia", "usdc", "0xusdc_sepolia_unchanged"],
+      ] as const;
+
+      for (const [chainId, token, txHash] of cases) {
+        mockedVerifyTransfer.mockResolvedValueOnce({
+          from: "0xSender",
+          to: "0xWallet",
+          amountRaw: "5000000",
+          amountUsd: 5,
+          token,
+          blockNumber: 1,
+          txHash,
+        });
+
+        const res = await app.request("/api/payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            txHash,
+            chainId,
+            token,
+            idType: "tg",
+            uid: "42",
+            plan: "byok",
+            apiKey: "test-api-key",
+          }),
+        });
+
+        expect(res.status, `${token} on ${chainId}`).toBe(200);
+        const body = await res.json();
+        expect(body.payment.token).toBe(token);
+        expect(body.payment.chain_id).toBe(chainId);
+      }
+    });
+
+    it("still rejects a token other than usdt, usdc, or sepolia ausd", async () => {
+      const res = await app.request("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txHash: "0xdai_rejected",
+          chainId: "eth_sepolia",
+          token: "dai",
+          idType: "tg",
+          uid: "42",
+          apiKey: "test-api-key",
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error).toBe("token must be usdt or usdc");
+      expect(mockedVerifyTransfer).not.toHaveBeenCalled();
     });
   });
 
