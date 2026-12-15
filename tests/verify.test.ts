@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { TOKEN_ADDRESSES } from "../src/config.js";
 import { resolveplan } from "../src/verify.js";
 
 // ── resolveplan tests are in payments.test.ts already, but let's add
@@ -124,6 +125,97 @@ describe("verifyEvmTransfer", () => {
     expect(result!.amountUsd).toBe(10);
     expect(result!.blockNumber).toBe(11111);
     expect(result!.to.toLowerCase()).toBe(ourWallet.toLowerCase());
+  });
+
+  it("returns a verified aUSD transfer on eth_sepolia at 6 decimals", async () => {
+    const ourWallet = "0x64cd33d639cbb0b461c64ec989a7d9789d701a30";
+    const ourWalletPadded = "0x000000000000000000000000" + ourWallet.slice(2).toLowerCase();
+
+    mockGetTransactionReceipt.mockResolvedValue({
+      status: "success",
+      blockNumber: 77777n,
+      logs: [
+        {
+          address: TOKEN_ADDRESSES.eth_sepolia.ausd,
+          topics: [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            "0x0000000000000000000000001111111111111111111111111111111111111111",
+            ourWalletPadded,
+          ],
+          // 5_000_000 = 5.00 aUSD at 6 decimals
+          data: "0x00000000000000000000000000000000000000000000000000000000004c4b40",
+        },
+      ],
+    });
+
+    const { verifyEvmTransfer } = await import("../src/verify.js");
+    const config = makeConfig({ eth_sepolia: ourWallet });
+    const result = await verifyEvmTransfer("0xausdtx", "eth_sepolia", config);
+
+    expect(result).not.toBeNull();
+    expect(result!.token).toBe("ausd");
+    expect(result!.amountRaw).toBe("5000000");
+    expect(result!.amountUsd).toBe(5);
+    expect(result!.to.toLowerCase()).toBe(ourWallet.toLowerCase());
+    expect(result!.from.toLowerCase()).toBe("0x1111111111111111111111111111111111111111");
+    expect(result!.blockNumber).toBe(77777);
+  });
+
+  it("ignores an eth_sepolia transfer from a contract that is not aUSD, USDT, or USDC", async () => {
+    const ourWallet = "0x64cd33d639cbb0b461c64ec989a7d9789d701a30";
+    const ourWalletPadded = "0x000000000000000000000000" + ourWallet.slice(2).toLowerCase();
+
+    mockGetTransactionReceipt.mockResolvedValue({
+      status: "success",
+      blockNumber: 77778n,
+      logs: [
+        {
+          address: "0x1111111111111111111111111111111111111111",
+          topics: [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            "0x0000000000000000000000002222222222222222222222222222222222222222",
+            ourWalletPadded,
+          ],
+          data: "0x00000000000000000000000000000000000000000000000000000000004c4b40",
+        },
+      ],
+    });
+
+    const { verifyEvmTransfer } = await import("../src/verify.js");
+    const config = makeConfig({ eth_sepolia: ourWallet });
+    const result = await verifyEvmTransfer("0xwrongcontract", "eth_sepolia", config);
+    expect(result).toBeNull();
+  });
+
+  it("parses a short aUSD amount with 6 decimals", async () => {
+    const ourWallet = "0x64cd33d639cbb0b461c64ec989a7d9789d701a30";
+    const ourWalletPadded = "0x000000000000000000000000" + ourWallet.slice(2).toLowerCase();
+
+    mockGetTransactionReceipt.mockResolvedValue({
+      status: "success",
+      blockNumber: 77779n,
+      logs: [
+        {
+          address: TOKEN_ADDRESSES.eth_sepolia.ausd,
+          topics: [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            "0x0000000000000000000000001111111111111111111111111111111111111111",
+            ourWalletPadded,
+          ],
+          // 100 raw units, not padded to 32 bytes = 0.0001 aUSD
+          data: "0x64",
+        },
+      ],
+    });
+
+    const { verifyEvmTransfer } = await import("../src/verify.js");
+    const config = makeConfig({ eth_sepolia: ourWallet });
+    const result = await verifyEvmTransfer("0xshortausd", "eth_sepolia", config);
+
+    expect(result).not.toBeNull();
+    expect(result!.token).toBe("ausd");
+    expect(result!.amountRaw).toBe("100");
+    expect(result!.amountUsd).toBeCloseTo(0.0001);
   });
 });
 
@@ -361,6 +453,7 @@ function makeConfig(wallets?: Partial<Record<string, string>>) {
       ton: wallets?.ton ?? "EQTestTonWallet",
       sol: wallets?.sol ?? "TestSolWallet",
       base_sepolia: wallets?.base_sepolia ?? wallets?.base ?? "0xTestBaseWallet",
+      eth_sepolia: wallets?.eth_sepolia ?? wallets?.eth ?? "0xTestEthWallet",
     },
     rpc: {
       base: "https://mainnet.base.org",
@@ -368,6 +461,7 @@ function makeConfig(wallets?: Partial<Record<string, string>>) {
       sol: "https://api.mainnet-beta.solana.com",
       ton: "https://toncenter.com/api/v3",
       base_sepolia: "https://sepolia.base.org",
+      eth_sepolia: "https://rpc.sepolia.org",
     },
     prices: { byok: 5, starter: 5, pro: 25, max: 100 },
     telegramBotToken: "",

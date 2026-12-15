@@ -617,6 +617,16 @@ const wallets: {
   },
 ];
 
+/** Pairs POST /api/payment accepts. Must match the token check in src/server.ts. */
+const acceptedPayments = [
+  { chainId: "base", tokens: "usdt, usdc" },
+  { chainId: "eth", tokens: "usdt, usdc" },
+  { chainId: "ton", tokens: "usdt, usdc" },
+  { chainId: "sol", tokens: "usdt, usdc" },
+  { chainId: "base_sepolia", tokens: "usdt, usdc" },
+  { chainId: "eth_sepolia", tokens: "usdt, usdc, ausd" },
+];
+
 const endpoints = [
   { methods: ["POST", "GET"], path: "/v1/customers", desc: "Create and list your customers" },
   { methods: ["POST", "GET"], path: "/v1/invoices", desc: "Invoices for services and subscription billing, with line items, finalize and void" },
@@ -639,7 +649,7 @@ const faqs = [
   },
   {
     q: "Which chains and tokens are supported?",
-    a: "USDC and USDT on Base, Ethereum, Solana, and TON (Base Sepolia and Ethereum Sepolia for testing). Customers can pay with WalletConnect, MetaMask, Phantom, or Tonkeeper, or by scanning a QR code.",
+    a: "POST /api/payment accepts usdt and usdc on base, eth, ton, sol, base_sepolia, and eth_sepolia, and ausd only on eth_sepolia. Any other pair is rejected. The API reference table lists each chainId and its accepted token values. Customers can pay with WalletConnect, MetaMask, Phantom, or Tonkeeper, or by scanning a QR code. The hosted checkout picker offers USDC and USDT, not aUSD.",
   },
   {
     q: "Can I bill subscriptions with it?",
@@ -1040,9 +1050,56 @@ export function SdkContent({ url }: { url: string }) {
               </tbody>
             </table>
           </div>
+          <h3 className="mb-3 mt-10 text-lg font-medium tracking-tight text-zinc-50">
+            Accepted <code className="font-mono text-[0.95em]">chainId</code> and{" "}
+            <code className="font-mono text-[0.95em]">token</code>
+          </h3>
+          <p className="mb-4 text-sm leading-relaxed text-zinc-400">
+            <code className="font-mono text-[0.9em] text-zinc-200">POST /api/payment</code>{" "}
+            accepts only these pairs. An omitted token defaults to{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">usdt</code>.{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">ausd</code> on any other
+            chain, and any other token, is{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">
+              400 {`{"error":"token must be usdt or usdc"}`}
+            </code>
+            . <code className="font-mono text-[0.9em] text-zinc-200">base_sepolia</code> and{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">eth_sepolia</code> have no
+            official USDT contract, so <code className="font-mono text-[0.9em] text-zinc-200">usdt</code>{" "}
+            passes this check and then fails verification. aUSD on{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">eth_sepolia</code> is{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">
+              0xfCCfda616e5107AC579712C5A461397f88e8e3f2
+            </code>
+            , 6 decimals.
+          </p>
+          <div className="overflow-x-auto rounded-xl border border-white/[0.08]">
+            <table className="w-full min-w-[480px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-white/[0.08] bg-white/[0.02] text-xs uppercase tracking-wider text-zinc-500">
+                  <th className="px-5 py-3 font-medium">chainId</th>
+                  <th className="px-5 py-3 font-medium">Accepted token</th>
+                </tr>
+              </thead>
+              <tbody>
+                {acceptedPayments.map((row) => (
+                  <tr
+                    key={row.chainId}
+                    className="border-b border-white/[0.05] last:border-0"
+                  >
+                    <td className="whitespace-nowrap px-5 py-3.5 font-mono text-[13px] text-zinc-100">
+                      {row.chainId}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-[13px] text-zinc-300">
+                      {row.tokens}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <p className="mt-4 text-sm text-zinc-500">
-            Chains: Base, Ethereum, Solana, TON. Tokens: USDC, USDT. Full machine-readable
-            summary for agents:{" "}
+            The same table is the machine-readable contract for agents:{" "}
             <a href="/llms.txt" className="text-[#58a6ff] hover:underline">
               pay.agentlabs.cc/llms.txt
             </a>
@@ -1519,8 +1576,9 @@ export function SdkContent({ url }: { url: string }) {
             </nav>
           </div>
           <p className="mt-12 border-t border-white/[0.06] pt-6 text-sm text-zinc-600">
-            Chains: Base, Ethereum, Solana, TON · Tokens: USDC, USDT · Open source under
-            the MIT License.
+            POST /api/payment accepts usdt and usdc on base, eth, ton, sol, base_sepolia,
+            and eth_sepolia, and ausd only on eth_sepolia. Open source under the MIT
+            License.
           </p>
         </div>
       </footer>

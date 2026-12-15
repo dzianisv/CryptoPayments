@@ -62,12 +62,16 @@ Telegram User
 
 ### Chains & Tokens
 
-| Chain | Token | Decimals | Verification Method |
-|-------|-------|----------|-------------------|
-| Base | USDT, USDC | 6 | viem (EVM RPC) |
-| Ethereum | USDT, USDC | 6 | viem (EVM RPC) |
-| TON | USDT, USDC | 6 | TonCenter REST API |
-| Solana | USDT, USDC | 6 | Solana JSON-RPC |
+`POST /api/payment` accepts only these pairs (`src/server.ts`). An omitted `token` defaults to `usdt`. `ausd` on any other chain is rejected.
+
+| `chainId` | Accepted `token` | Decimals | Verification Method |
+|---|---|---|---|
+| `base` | `usdt`, `usdc` | 6 | viem (EVM RPC) |
+| `eth` | `usdt`, `usdc` | 6 | viem (EVM RPC) |
+| `ton` | `usdt`, `usdc` | 6 | TonCenter REST API |
+| `sol` | `usdt`, `usdc` | 6 | Solana JSON-RPC |
+| `base_sepolia` | `usdt`, `usdc` | 6 | viem (EVM RPC) |
+| `eth_sepolia` | `usdt`, `usdc`, `ausd` | 6 | viem (EVM RPC) |
 
 ### Plan Pricing
 

@@ -12,10 +12,21 @@
 ## Facts
 
 - Price: free. Platform fee: 0%. The processor takes no cut; the only cost is the blockchain network fee (gas), lowest on Base.
-- Chains: Base, Ethereum, Solana, TON (testnets: Base Sepolia, Ethereum Sepolia).
-- Tokens: USDC, USDT.
 - Wallets: WalletConnect, MetaMask, Phantom, Tonkeeper, or QR code / copied address.
 - Custody: none. Settlement wallets belong to the merchant (see GET /api/config).
+
+POST /api/payment accepts only the chainId and token pairs in this table (the check in src/server.ts). An omitted token defaults to usdt. ausd on any other chain, and any other token value, is 400 {"error":"token must be usdt or usdc"}.
+
+| chainId | Accepted token |
+|---|---|
+| base | usdt, usdc |
+| eth | usdt, usdc |
+| ton | usdt, usdc |
+| sol | usdt, usdc |
+| base_sepolia | usdt, usdc |
+| eth_sepolia | usdt, usdc, ausd |
+
+On-chain verification still requires a Transfer from the contract in GET /api/config. base_sepolia and eth_sepolia have no official USDT contract (tokens.*.usdt is 0x), so token usdt passes this check and then fails verification. aUSD on eth_sepolia is 0xfCCfda616e5107AC579712C5A461397f88e8e3f2, 6 decimals, the same as USDT and USDC. x402 is a separate route and is USDC-only; it is not part of this table.
 
 ## Integration (for developers and agents integrating a service)
 

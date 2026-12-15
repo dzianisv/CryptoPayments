@@ -1,6 +1,21 @@
 # CryptoPayments — Pay by AgentLabs
 
-Crypto payment processor - accepts USDT/USDC on Base, Ethereum, TON, and Solana. Records payments linked to Telegram user IDs or email.
+Crypto payment processor. Accepts USDT and USDC on Base, Ethereum, TON, Solana, Base Sepolia, and Ethereum Sepolia, plus aUSD on Ethereum Sepolia only. Records payments linked to Telegram user IDs or email.
+
+## Supported chains and tokens
+
+`POST /api/payment` accepts a `chainId` and `token` only in the pairs below. This is the check in `src/server.ts`. An omitted `token` defaults to `usdt`. `ausd` on any other chain, and any other token value, is rejected with `400 {"error":"token must be usdt or usdc"}`. USDT and USDC requests are unchanged.
+
+| `chainId` | Accepted `token` |
+|---|---|
+| `base` | `usdt`, `usdc` |
+| `eth` | `usdt`, `usdc` |
+| `ton` | `usdt`, `usdc` |
+| `sol` | `usdt`, `usdc` |
+| `base_sepolia` | `usdt`, `usdc` |
+| `eth_sepolia` | `usdt`, `usdc`, `ausd` |
+
+On-chain verification still requires a Transfer from the contract returned by `GET /api/config`. `base_sepolia` and `eth_sepolia` have no official USDT contract (`tokens.*.usdt` is `0x`), so `token: "usdt"` passes this check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals, the same decimals as USDT and USDC. The same table is in `web/public/llms.txt` and on the SDK API reference.
 
 **Pay by AgentLabs** is the free, open-source crypto payments SDK built on this processor
 (MIT License — see [LICENSE](LICENSE)):

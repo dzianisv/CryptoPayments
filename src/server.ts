@@ -219,7 +219,11 @@ export function createApp(injectedDb?: DB) {
     }
 
     const token = body.token || "usdt";
-    if (!["usdt", "usdc"].includes(token)) {
+    // aUSD is the Sepolia test token only. USDT/USDC stay accepted on every
+    // chain they already were; any other token, including ausd on another
+    // chain, keeps the previous 400.
+    const ausdOnEthSepolia = token === "ausd" && body.chainId === "eth_sepolia";
+    if (!["usdt", "usdc"].includes(token) && !ausdOnEthSepolia) {
       return c.json({ error: "token must be usdt or usdc" }, 400);
     }
 

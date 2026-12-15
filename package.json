@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Crypto payment processor - accepts USDT/USDC on Base, Ethereum, TON, and Solana",
+  "description": "Crypto payment processor - USDT/USDC on Base, Ethereum, TON, Solana, and the Sepolia testnets; aUSD on Ethereum Sepolia only",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",

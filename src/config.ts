@@ -177,4 +177,5 @@ export const TOKEN_ADDRESSES: Record<ChainId, { usdt: string; usdc: string; ausd
   },
 };
 
-export type TokenId = "usdt" | "usdc";
+/** Payment token. `ausd` is accepted only with chainId `eth_sepolia` (see /api/payment). */
+export type TokenId = "usdt" | "usdc" | "ausd";
