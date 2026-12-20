@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { fetchConfig, submitPayment } from "@/lib/api";
+import { useEffect, useState, useCallback, useMemo } from "react";
+import { fetchConfig, fetchGramQuote, locateGramTransfer, submitPayment } from "@/lib/api";
 import {
   type AppConfig,
   type ChainId,
+  type GramQuote,
   type TokenId,
   CHAINS,
-  TOKENS,
+  tokensForChain,
 } from "@/lib/config";
 import { ChainSelector } from "@/components/chain-selector";
 import { TokenSelector } from "@/components/token-selector";
 import { AmountDisplay } from "@/components/amount-display";
 import { WalletConnect } from "@/components/wallet-connect";
 import { StatusMessage, type StatusType } from "@/components/status-message";
+import { GramFallback } from "@/components/gram-fallback";
 
 // Telegram WebApp types
 declare global {
@@ -65,6 +67,8 @@ export default function PayPage() {
   const [status, setStatus] = useState<{ type: StatusType; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [gramQuote, setGramQuote] = useState<GramQuote | null>(null);
+  const [locating, setLocating] = useState(false);
 
   // Parse URL params and Telegram data on mount
   useEffect(() => {
@@ -143,6 +147,49 @@ export default function PayPage() {
 
   // Get token contract address
   const tokenAddress = config?.tokens[selectedChain]?.[selectedToken] ?? "";
+  const visibleTokens = useMemo(() => tokensForChain(selectedChain), [selectedChain]);
+
+  useEffect(() => {
+    if (!visibleTokens.some((t) => t.id === selectedToken)) {
+      setSelectedToken(visibleTokens[0]?.id ?? "usdc");
+    }
+  }, [selectedChain, selectedToken, visibleTokens]);
+
+  useEffect(() => {
+    if (selectedToken !== "gram" || !uid || !config) {
+      setGramQuote(null);
+      return;
+    }
+    let cancelled = false;
+    fetchGramQuote({
+      chainId: selectedChain,
+      token: "gram",
+      idType,
+      uid,
+      plan: topup ? undefined : plan,
+      topup: topup || undefined,
+      amountUsd: amountUsd || undefined,
+      callbackUrl: callbackUrl || undefined,
+      initData: initData || undefined,
+      exp: intentExp || undefined,
+      sig: intentSig || undefined,
+    })
+      .then((quote) => {
+        if (!cancelled) setGramQuote(quote);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setGramQuote(null);
+          setStatus({
+            type: "error",
+            message: err instanceof Error ? err.message : "Failed to lock Gram quote",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, initData, intentExp, intentSig]);
 
   // Handle wallet transaction completion
   const handleTxSent = useCallback(
@@ -151,7 +198,7 @@ export default function PayPage() {
       await doSubmit(hash);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, amountUsd, intentExp, intentSig],
+    [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, amountUsd, intentExp, intentSig, gramQuote],
   );
 
   // Submit payment for verification
@@ -180,6 +227,7 @@ export default function PayPage() {
         initData: initData || undefined,
         exp: intentExp || undefined,
         sig: intentSig || undefined,
+        quoteId: selectedToken === "gram" ? gramQuote?.quoteId : undefined,
       });
 
       if (result.payment?.status === "verified") {
@@ -276,6 +324,8 @@ export default function PayPage() {
           amount={price}
           token={selectedToken}
           chain={selectedChain}
+          gramAmount={gramQuote?.gramAmount}
+          quoteExpiresAt={gramQuote?.expiresAt}
         />
 
         {/* Step 1: Chain */}
@@ -293,12 +343,12 @@ export default function PayPage() {
         <section className="mt-4">
           <StepHeader step={2} title="Select token" />
           <TokenSelector
-            tokens={TOKENS}
+            tokens={visibleTokens}
             selected={selectedToken}
             onSelect={setSelectedToken}
             disabled={verified}
             disabledTokens={
-              tokenAddress === "0x" ? [selectedToken] : []
+              selectedToken !== "gram" && tokenAddress === "0x" ? [selectedToken] : []
             }
           />
         </section>
@@ -312,12 +362,51 @@ export default function PayPage() {
               chain={selectedChain}
               token={selectedToken}
               tokenAddress={tokenAddress}
-              walletAddress={walletAddress}
+              walletAddress={selectedToken === "gram" ? (gramQuote?.wallet || walletAddress) : walletAddress}
               amount={price}
               onTxSent={handleTxSent}
-              disabled={verified || submitting}
+              disabled={verified || submitting || (selectedToken === "gram" && !gramQuote)}
               onStatus={(type, msg) => setStatus({ type, message: msg })}
+              gramNanograms={gramQuote?.nanograms}
+              gramComment={gramQuote?.comment}
+              gramAmount={gramQuote?.gramAmount}
             />
+            {selectedToken === "gram" && gramQuote && (
+              <GramFallback
+                walletAddress={gramQuote.wallet}
+                nanograms={gramQuote.nanograms}
+                comment={gramQuote.comment}
+                gramAmount={gramQuote.gramAmount}
+                disabled={verified || submitting}
+                locating={locating}
+                onPaid={async () => {
+                  setLocating(true);
+                  try {
+                    const found = await locateGramTransfer({
+                      quoteId: gramQuote.quoteId,
+                      chainId: selectedChain,
+                      idType,
+                      uid,
+                      plan: topup ? undefined : plan,
+                      topup: topup || undefined,
+                      amountUsd: amountUsd || undefined,
+                      callbackUrl: callbackUrl || undefined,
+                      initData: initData || undefined,
+                      exp: intentExp || undefined,
+                      sig: intentSig || undefined,
+                    });
+                    await doSubmit(found.txHash);
+                  } catch (err) {
+                    setStatus({
+                      type: "error",
+                      message: err instanceof Error ? err.message : "Transfer not found yet",
+                    });
+                  } finally {
+                    setLocating(false);
+                  }
+                }}
+              />
+            )}
           </div>
         </section>
 

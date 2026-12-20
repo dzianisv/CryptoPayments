@@ -101,8 +101,8 @@ CREATE TABLE IF NOT EXISTS payment_intents (
                       'failed',
                       'canceled'
                     )),
-  chain_id        text CHECK (chain_id IS NULL OR chain_id IN ('base', 'eth', 'ton', 'sol', 'base_sepolia', 'eth_sepolia')),
-  token           text CHECK (token IS NULL OR token IN ('usdt', 'usdc', 'ausd')),
+  chain_id        text CHECK (chain_id IS NULL OR chain_id IN ('base', 'eth', 'ton', 'sol', 'base_sepolia', 'eth_sepolia', 'ton_testnet')),
+  token           text CHECK (token IS NULL OR token IN ('usdt', 'usdc', 'ausd', 'gram')),
   tx_hash         text,
   from_address    text,
   to_address      text,
@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS payment_intents (
   canceled_at     timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
+  quote_rate      numeric,
+  quote_rate_source text,
+  quote_nanograms text,
+  quote_expires_at timestamptz,
+  quote_amount_usd numeric,
   UNIQUE(tx_hash, chain_id)
 );
 

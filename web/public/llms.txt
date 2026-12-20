@@ -15,18 +15,19 @@
 - Wallets: WalletConnect, MetaMask, Phantom, Tonkeeper, or QR code / copied address.
 - Custody: none. Settlement wallets belong to the merchant (see GET /api/config).
 
-POST /api/payment accepts only the chainId and token pairs in this table (the check in src/server.ts). An omitted token defaults to usdt. ausd on any other chain, and any other token value, is 400 {"error":"token must be usdt or usdc"}.
+POST /api/payment accepts only the chainId and token pairs in this table (the check in src/server.ts). An omitted token defaults to usdt. ausd on any other chain, gram on any chain other than ton or ton_testnet, and any other token value, is 400 {"error":"token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)"}.
 
 | chainId | Accepted token |
 |---|---|
 | base | usdt, usdc |
 | eth | usdt, usdc |
-| ton | usdt, usdc |
+| ton | usdt, usdc, gram |
 | sol | usdt, usdc |
 | base_sepolia | usdt, usdc |
 | eth_sepolia | usdt, usdc, ausd |
+| ton_testnet | gram |
 
-On-chain verification still requires a Transfer from the contract in GET /api/config. base_sepolia and eth_sepolia have no official USDT contract (tokens.*.usdt is 0x), so token usdt passes this check and then fails verification. aUSD on eth_sepolia is 0xfCCfda616e5107AC579712C5A461397f88e8e3f2, 6 decimals, the same as USDT and USDC. x402 is a separate route and is USDC-only; it is not part of this table.
+On-chain verification still requires a Transfer from the contract in GET /api/config. base_sepolia and eth_sepolia have no official USDT contract (tokens.*.usdt is 0x), so token usdt passes this check and then fails verification. aUSD on eth_sepolia is 0xfCCfda616e5107AC579712C5A461397f88e8e3f2, 6 decimals, the same as USDT and USDC. Gram is native TON (9 decimals, no Jetton). A Gram payment needs POST /api/gram/quote first; POST /api/payment then takes quoteId. x402 is a separate route and is USDC-only; it is not part of this table.
 
 ## Integration (for developers and agents integrating a service)
 
@@ -42,7 +43,9 @@ Endpoints:
 - GET /v1/events — webhook event log (type filter supported)
 - GET /api/config — public: chains, token contract addresses, prices, settlement wallets
 - POST /x402/checkout — x402-payable route (no API key; the payment is the authorization — see the x402 section below)
-- POST /api/payment — submit { txHash, chainId, token, idType ("tg" | "email"), uid, plan?, amountUsd?, callbackUrl?, exp?, sig? } for on-chain verification
+- POST /api/gram/quote — lock a USD→GRAM quote for 30 minutes (chainId ton or ton_testnet)
+- POST /api/gram/locate — find a native Gram transfer by quote comment
+- POST /api/payment — submit { txHash, chainId, token, idType ("tg" | "email"), uid, plan?, amountUsd?, callbackUrl?, exp?, sig?, quoteId? } for on-chain verification. quoteId is required when token is gram.
 
 Hosted checkout link format: https://pay.agentlabs.cc/pay?uid=<user id>&plan=<plan id>&exp=<unix expiry>&sig=<hmac>
 - `sig` is HMAC-SHA256 (hex) over the canonical string of sorted `key=value` lines (keys: plan or topup when present, uid, idtype=tg, amountUsd when present, exp, callback when present, tenantType/tenant, vmp, hostType, deploymentType when present), keyed by the merchant checkout secret. Reference implementation: `verifyCheckoutIntent` in the open-source backend (src/server.ts).

@@ -33,6 +33,10 @@ describe("AmountDisplay", () => {
 
     rerender(<AmountDisplay amount={10} token="usdc" chain="eth_sepolia" />);
     expect(screen.getByText("USDC on Ethereum Sepolia")).toBeInTheDocument();
+
+    rerender(<AmountDisplay amount={5} token="gram" chain="ton" gramAmount="6.666666667" />);
+    expect(screen.getByText("6.666666667 GRAM")).toBeInTheDocument();
+    expect(screen.getByText("Gram on TON")).toBeInTheDocument();
   });
 
   it("uppercases token id", () => {

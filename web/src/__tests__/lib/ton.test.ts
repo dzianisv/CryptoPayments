@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { buildTonTransferMessage, isTonAvailable } from "@/lib/wallets/ton";
+import {
+  buildGramDeepLink,
+  buildGramTransferMessage,
+  buildTonTransferMessage,
+  isTonAvailable,
+} from "@/lib/wallets/ton";
 import { Cell } from "@ton/core";
 
 describe("TON wallet", () => {
@@ -57,6 +62,36 @@ describe("TON wallet", () => {
       slice.loadUint(32); // op
       slice.loadUint(64); // query_id
       expect(slice.loadCoins()).toBe(25_000_000n); // 25 * 1e6
+    });
+  });
+
+  describe("native Gram transfer", () => {
+    const params = {
+      toAddress: "EQBynBO23ywHy_CgarY9NK9FTz0yDsG82PtcbSTQgGoXwiuA",
+      nanograms: "6666666667",
+      comment: "pi_quote123",
+    };
+
+    it("builds a TonConnect native transfer with the quoted nanograms", () => {
+      const result = buildGramTransferMessage(params);
+      expect(result.messages).toHaveLength(1);
+      expect(result.messages[0].address).toBe(params.toAddress);
+      expect(result.messages[0].amount).toBe(params.nanograms);
+    });
+
+    it("encodes the checkout reference as a text comment", () => {
+      const result = buildGramTransferMessage(params);
+      const boc = Buffer.from(result.messages[0].payload!, "base64");
+      const cell = Cell.fromBoc(boc)[0];
+      const slice = cell.beginParse();
+      expect(slice.loadUint(32)).toBe(0);
+      expect(slice.loadStringTail()).toBe("pi_quote123");
+    });
+
+    it("builds the ton://transfer deep link with amount and comment", () => {
+      expect(buildGramDeepLink(params)).toBe(
+        "ton://transfer/EQBynBO23ywHy_CgarY9NK9FTz0yDsG82PtcbSTQgGoXwiuA?amount=6666666667&text=pi_quote123",
+      );
     });
   });
 });

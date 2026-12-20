@@ -10,6 +10,7 @@ export interface Config {
     sol: string;
     base_sepolia: string;
     eth_sepolia: string;
+    ton_testnet: string;
   };
   rpc: {
     base: string;
@@ -18,6 +19,7 @@ export interface Config {
     ton: string;
     base_sepolia: string;
     eth_sepolia: string;
+    ton_testnet: string;
   };
   prices: {
     /** Primary key: the byok plan id used everywhere else (bot PLANS, SPA ?plan=byok).
@@ -74,6 +76,10 @@ export function loadConfig(): Config {
       sol: env("WALLET_SOL"),
       base_sepolia: env("WALLET_BASE_SEPOLIA", env("WALLET_BASE")),
       eth_sepolia: env("WALLET_ETH_SEPOLIA", env("WALLET_ETH")),
+      // Testnet Gram uses a dedicated wallet. It must never fall back to
+      // WALLET_TON: a testnet transfer credited against the mainnet address
+      // would mix the two networks.
+      ton_testnet: env("WALLET_TON_TESTNET"),
     },
     rpc: {
       base: env("RPC_BASE", "https://mainnet.base.org"),
@@ -82,6 +88,7 @@ export function loadConfig(): Config {
       ton: env("RPC_TON", "https://toncenter.com/api/v3"),
       base_sepolia: env("RPC_BASE_SEPOLIA", "https://sepolia.base.org"),
       eth_sepolia: env("RPC_ETH_SEPOLIA", "https://rpc.sepolia.org"),
+      ton_testnet: env("RPC_TON_TESTNET", "https://testnet.toncenter.com/api/v3"),
     },
     prices: {
       // byok first: PRICE_BYOK=5 in the new deployment; PRICE_STARTER is only
@@ -146,10 +153,23 @@ function loadX402Config(): Config["x402"] {
 }
 
 /** Supported chain identifiers */
-export type ChainId = "base" | "eth" | "ton" | "sol" | "base_sepolia" | "eth_sepolia";
+export type ChainId = "base" | "eth" | "ton" | "sol" | "base_sepolia" | "eth_sepolia" | "ton_testnet";
 
-/** Token contract/mint addresses per chain (all 6 decimals) */
-export const TOKEN_ADDRESSES: Record<ChainId, { usdt: string; usdc: string; ausd?: string }> = {
+export const SUPPORTED_CHAINS: ChainId[] = [
+  "base",
+  "eth",
+  "ton",
+  "sol",
+  "base_sepolia",
+  "eth_sepolia",
+  "ton_testnet",
+];
+
+/** Native Gram has no Jetton master. Empty string marks the native coin. */
+export const NATIVE_GRAM = "";
+
+/** Token contract/mint addresses per chain (USDT/USDC/aUSD are 6 decimals; Gram is native, 9). */
+export const TOKEN_ADDRESSES: Record<ChainId, { usdt: string; usdc: string; ausd?: string; gram?: string }> = {
   base: {
     usdt: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
     usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
@@ -161,6 +181,7 @@ export const TOKEN_ADDRESSES: Record<ChainId, { usdt: string; usdc: string; ausd
   ton: {
     usdt: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
     usdc: "EQCxlMUk0_5_TABhCHdXqHEVjYpOCnFBkKpKGRpMpech0diD",
+    gram: NATIVE_GRAM,
   },
   sol: {
     usdt: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
@@ -175,7 +196,29 @@ export const TOKEN_ADDRESSES: Record<ChainId, { usdt: string; usdc: string; ausd
     usdc: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", // Circle testnet USDC
     ausd: "0xfCCfda616e5107AC579712C5A461397f88e8e3f2",
   },
+  ton_testnet: {
+    usdt: "0x",
+    usdc: "0x",
+    gram: NATIVE_GRAM,
+  },
 };
 
-/** Payment token. `ausd` is accepted only with chainId `eth_sepolia` (see /api/payment). */
-export type TokenId = "usdt" | "usdc" | "ausd";
+/** Payment token. `ausd` is accepted only with chainId `eth_sepolia`.
+ *  `gram` is accepted only with chainId `ton` or `ton_testnet` (see /api/payment). */
+export type TokenId = "usdt" | "usdc" | "ausd" | "gram";
+
+export const ACCEPTED_TOKEN_ERROR =
+  "token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)";
+
+export function isGramChain(chainId: string): chainId is "ton" | "ton_testnet" {
+  return chainId === "ton" || chainId === "ton_testnet";
+}
+
+export function isAcceptedPaymentPair(chainId: string, token: string): boolean {
+  if (token === "usdt" || token === "usdc") {
+    return chainId !== "ton_testnet" && SUPPORTED_CHAINS.includes(chainId as ChainId);
+  }
+  if (token === "ausd") return chainId === "eth_sepolia";
+  if (token === "gram") return isGramChain(chainId);
+  return false;
+}

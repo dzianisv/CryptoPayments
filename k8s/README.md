@@ -38,7 +38,10 @@ this repo. Apply a later migration with `psql` against database
 while `spec.instances` is 1) after `pg_dump`. Take the dump before the
 migration. The aUSD / `eth_sepolia` widen is
 `supabase/migrations/20261215120000_add_eth_sepolia_ausd.sql`; its reverse is
-`supabase/rollbacks/20261215120000_add_eth_sepolia_ausd.down.sql`. Rolling
+`supabase/rollbacks/20261215120000_add_eth_sepolia_ausd.down.sql`. The Gram
+widen is `supabase/migrations/20261220120000_add_ton_gram.sql`; its reverse
+is `supabase/rollbacks/20261220120000_add_ton_gram.down.sql`. Take
+`pg_dump -Fc` first, then apply with `psql --single-transaction`. Rolling
 the API image does not apply that SQL. Confirm the live constraint names
 before running it:
 

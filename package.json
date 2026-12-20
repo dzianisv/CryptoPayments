@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Crypto payment processor - USDT/USDC on Base, Ethereum, TON, Solana, and the Sepolia testnets; aUSD on Ethereum Sepolia only",
+  "description": "Crypto payment processor - USDT/USDC on Base, Ethereum, TON, Solana, and the Sepolia testnets; aUSD on Ethereum Sepolia only; native Gram on TON and TON testnet",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",
+    "@ton/core": "^0.63.1",
     "dotenv": "^16.5.0",
     "hono": "^4.7.6",
     "pg": "^8.13.1",

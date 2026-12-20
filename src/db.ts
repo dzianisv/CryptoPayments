@@ -88,6 +88,11 @@ export interface PaymentIntentRecord {
   canceled_at: string | null;
   created_at: string;
   updated_at: string;
+  quote_rate: number | string | null;
+  quote_rate_source: string | null;
+  quote_nanograms: string | null;
+  quote_expires_at: string | null;
+  quote_amount_usd: number | string | null;
 }
 
 export interface CheckoutSessionRecord {
@@ -496,6 +501,11 @@ export async function createPaymentIntent(
     planId?: string;
     description?: string;
     metadata?: Record<string, unknown>;
+    quoteRate?: number;
+    quoteRateSource?: string;
+    quoteNanograms?: string;
+    quoteExpiresAt?: string;
+    quoteAmountUsd?: number;
   },
 ): Promise<PaymentIntentRecord> {
   // Resolve stripe_ids (cus_..., inv_...) to UUIDs for FK columns
@@ -505,8 +515,8 @@ export async function createPaymentIntent(
   try {
     return await oneOrThrow<PaymentIntentRecord>(
       db,
-      `INSERT INTO "payment_intents" ("stripe_id", "customer_id", "invoice_id", "amount", "chain_id", "token", "plan_id", "description", "metadata")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO "payment_intents" ("stripe_id", "customer_id", "invoice_id", "amount", "chain_id", "token", "plan_id", "description", "metadata", "quote_rate", "quote_rate_source", "quote_nanograms", "quote_expires_at", "quote_amount_usd")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
       [
         prefixedId("pi"),
         customerId,
@@ -517,6 +527,11 @@ export async function createPaymentIntent(
         input.planId ?? null,
         input.description ?? null,
         input.metadata ?? {},
+        input.quoteRate ?? null,
+        input.quoteRateSource ?? null,
+        input.quoteNanograms ?? null,
+        input.quoteExpiresAt ?? null,
+        input.quoteAmountUsd ?? null,
       ]
     );
   } catch (err) {
@@ -830,6 +845,43 @@ export async function markPaymentVerified(
 
 export async function markPaymentFailed(db: DB, id: string): Promise<void> {
   await updatePaymentIntentStatus(db, id, "failed");
+}
+
+/** Hold a Gram payment that must not be credited (under/over/late). Status
+ *  stays `failed` so existing readers never treat it as paid; metadata.hold
+ *  records the page-worthy reason for operators. */
+export async function markPaymentHeld(
+  db: DB,
+  id: string,
+  hold: { reason: string; receivedNanograms?: string; quotedNanograms?: string; txHash?: string },
+): Promise<void> {
+  const pi = await getPaymentIntentById(db, id);
+  const metadata = {
+    ...(pi?.metadata ?? {}),
+    hold: true,
+    page: true,
+    holdReason: hold.reason,
+    receivedNanograms: hold.receivedNanograms ?? null,
+    quotedNanograms: hold.quotedNanograms ?? null,
+  };
+  const column = id.startsWith("pi_") ? "stripe_id" : "id";
+  await db.query(
+    `UPDATE "payment_intents" SET "status" = $1, "metadata" = $2 WHERE "${column}" = $3`,
+    ["failed", metadata, id],
+  );
+}
+
+export async function attachTxToPaymentIntent(
+  db: DB,
+  id: string,
+  txHash: string,
+  chainId: string,
+): Promise<void> {
+  const column = id.startsWith("pi_") ? "stripe_id" : "id";
+  await db.query(
+    `UPDATE "payment_intents" SET "tx_hash" = $1, "chain_id" = $2 WHERE "${column}" = $3`,
+    [txHash, chainId, id],
+  );
 }
 
 /** Convert a PaymentIntentRecord + CustomerRecord to the legacy PaymentRecord shape */

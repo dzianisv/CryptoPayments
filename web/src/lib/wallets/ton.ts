@@ -1,7 +1,7 @@
 // TON wallet (TonConnect) integration
 // Uses @tonconnect/ui-react for React components, @ton/core for cell serialization
 
-import { beginCell, Address, toNano } from "@ton/core";
+import { beginCell, Address } from "@ton/core";
 
 export function isTonAvailable(): boolean {
   // TonConnect works via QR code / deep links, always available
@@ -12,6 +12,41 @@ export interface TonTransferParams {
   jettonAddress: string;
   toAddress: string;
   amountUsd: number;
+}
+
+export interface GramTransferParams {
+  toAddress: string;
+  nanograms: string;
+  comment: string;
+}
+
+/** Text-comment payload: opcode 0 + UTF-8 tail, base64 BOC. */
+export function buildGramCommentPayload(comment: string): string {
+  const body = beginCell()
+    .storeUint(0, 32)
+    .storeStringTail(comment)
+    .endCell();
+  return body.toBoc().toString("base64");
+}
+
+/** Native Gram transfer via TonConnect (no Jetton wallet, no 0.05 TON attach). */
+export function buildGramTransferMessage(params: GramTransferParams) {
+  return {
+    validUntil: Math.floor(Date.now() / 1000) + 600,
+    messages: [
+      {
+        address: params.toAddress,
+        amount: params.nanograms,
+        payload: buildGramCommentPayload(params.comment),
+      },
+    ],
+  };
+}
+
+/** Fallback deep link: ton://transfer/<ADDRESS>?amount=<nanograms>&text=<comment> */
+export function buildGramDeepLink(params: GramTransferParams): string {
+  const text = encodeURIComponent(params.comment);
+  return `ton://transfer/${params.toAddress}?amount=${params.nanograms}&text=${text}`;
 }
 
 export function buildTonTransferMessage(params: TonTransferParams) {

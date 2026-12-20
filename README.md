@@ -1,21 +1,22 @@
 # CryptoPayments — Pay by AgentLabs
 
-Crypto payment processor. Accepts USDT and USDC on Base, Ethereum, TON, Solana, Base Sepolia, and Ethereum Sepolia, plus aUSD on Ethereum Sepolia only. Records payments linked to Telegram user IDs or email.
+Crypto payment processor. Accepts USDT and USDC on Base, Ethereum, TON, Solana, Base Sepolia, and Ethereum Sepolia, plus aUSD on Ethereum Sepolia only, plus native Gram (GRAM) on TON and TON testnet. Records payments linked to Telegram user IDs or email.
 
 ## Supported chains and tokens
 
-`POST /api/payment` accepts a `chainId` and `token` only in the pairs below. This is the check in `src/server.ts`. An omitted `token` defaults to `usdt`. `ausd` on any other chain, and any other token value, is rejected with `400 {"error":"token must be usdt or usdc"}`. USDT and USDC requests are unchanged.
+`POST /api/payment` accepts a `chainId` and `token` only in the pairs below. This is the check in `src/server.ts`. An omitted `token` defaults to `usdt`. `ausd` on any other chain, `gram` on any chain other than `ton` or `ton_testnet`, and any other token value, is rejected with `400 {"error":"token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)"}`. USDT and USDC requests are unchanged.
 
 | `chainId` | Accepted `token` |
 |---|---|
 | `base` | `usdt`, `usdc` |
 | `eth` | `usdt`, `usdc` |
-| `ton` | `usdt`, `usdc` |
+| `ton` | `usdt`, `usdc`, `gram` |
 | `sol` | `usdt`, `usdc` |
 | `base_sepolia` | `usdt`, `usdc` |
 | `eth_sepolia` | `usdt`, `usdc`, `ausd` |
+| `ton_testnet` | `gram` |
 
-On-chain verification still requires a Transfer from the contract returned by `GET /api/config`. `base_sepolia` and `eth_sepolia` have no official USDT contract (`tokens.*.usdt` is `0x`), so `token: "usdt"` passes this check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals, the same decimals as USDT and USDC. The same table is in `web/public/llms.txt` and on the SDK API reference.
+On-chain verification still requires a Transfer from the contract returned by `GET /api/config`. `base_sepolia` and `eth_sepolia` have no official USDT contract (`tokens.*.usdt` is `0x`), so `token: "usdt"` passes this check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals, the same decimals as USDT and USDC. Gram is the native TON coin (9 decimals, no Jetton contract); `tokens.ton.gram` and `tokens.ton_testnet.gram` are empty strings. A Gram payment requires a locked quote from `POST /api/gram/quote`. Design: [`docs/design-gram.md`](docs/design-gram.md). The same table is in `web/public/llms.txt` and on the SDK API reference.
 
 **Pay by AgentLabs** is the free, open-source crypto payments SDK built on this processor
 (MIT License — see [LICENSE](LICENSE)):

@@ -454,6 +454,7 @@ function makeConfig(wallets?: Partial<Record<string, string>>) {
       sol: wallets?.sol ?? "TestSolWallet",
       base_sepolia: wallets?.base_sepolia ?? wallets?.base ?? "0xTestBaseWallet",
       eth_sepolia: wallets?.eth_sepolia ?? wallets?.eth ?? "0xTestEthWallet",
+      ton_testnet: wallets?.ton_testnet ?? "EQTestTonTestnetWallet",
     },
     rpc: {
       base: "https://mainnet.base.org",
@@ -462,6 +463,7 @@ function makeConfig(wallets?: Partial<Record<string, string>>) {
       ton: "https://toncenter.com/api/v3",
       base_sepolia: "https://sepolia.base.org",
       eth_sepolia: "https://rpc.sepolia.org",
+      ton_testnet: "https://testnet.toncenter.com/api/v3",
     },
     prices: { byok: 5, starter: 5, pro: 25, max: 100 },
     telegramBotToken: "",
