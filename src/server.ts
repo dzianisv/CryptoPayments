@@ -1,7 +1,16 @@
 import { Hono, type Context } from "hono";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cors } from "hono/cors";
-import { loadConfig, type ChainId, type TokenId, TOKEN_ADDRESSES } from "./config.js";
+import {
+  loadConfig,
+  type ChainId,
+  type TokenId,
+  TOKEN_ADDRESSES,
+  SUPPORTED_CHAINS,
+  ACCEPTED_TOKEN_ERROR,
+  isAcceptedPaymentPair,
+  isGramChain,
+} from "./config.js";
 import {
   createDB,
   pingDb,
@@ -13,6 +22,8 @@ import {
   getPaymentsByUser,
   markPaymentVerified,
   markPaymentFailed,
+  markPaymentHeld,
+  attachTxToPaymentIntent,
   // Stripe-like API
   getOrCreateCustomer,
   getCustomerById,
@@ -36,7 +47,16 @@ import {
   createWebhookEvent,
   type PaymentRecord,
 } from "./db.js";
-import { verifyTransfer, resolveplan } from "./verify.js";
+import { verifyTransfer, resolveplan, verifyTonNativeTransfer, findTonNativeTransferByComment } from "./verify.js";
+import {
+  fetchGramUsdRate,
+  usdToNanograms,
+  nanogramsToGram,
+  gramAmountWithinTolerance,
+  GramRateUnavailable,
+  GRAM_QUOTE_TTL_SECONDS,
+} from "./rates.js";
+import { gramWalletForChain } from "./gram.js";
 import { verifyTelegramInitData } from "./telegram.js";
 import {
   b64EncodeJson,
@@ -141,7 +161,7 @@ export function createApp(injectedDb?: DB) {
     if (!dbOk) {
       return c.json({ ok: false, error: "database unreachable" }, 503);
     }
-    return c.json({ ok: true, chains: ["base", "eth", "ton", "sol", "base_sepolia", "eth_sepolia"], tokens: ["usdt", "usdc"] });
+    return c.json({ ok: true, chains: SUPPORTED_CHAINS, tokens: ["usdt", "usdc", "ausd", "gram"] });
   });
 
   // ── Public config ──────────────────────────────────────────────────────────
@@ -151,8 +171,209 @@ export function createApp(injectedDb?: DB) {
       wallets: config.wallets,
       prices: config.prices,
       tokens: TOKEN_ADDRESSES,
-      chains: ["base", "eth", "ton", "sol", "base_sepolia", "eth_sepolia"],
+      chains: SUPPORTED_CHAINS,
     });
+  });
+
+  function resolveGramAmountUsd(input: {
+    plan?: string;
+    topup?: string;
+    amountUsd?: string;
+    checkoutIntentVerified: boolean;
+  }): number | null {
+    if (input.amountUsd) {
+      const n = Number(input.amountUsd);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    if (input.plan && config.prices[input.plan as keyof typeof config.prices] != null) {
+      return config.prices[input.plan as keyof typeof config.prices];
+    }
+    return null;
+  }
+
+  async function authenticateCheckoutBody(body: {
+    uid: string;
+    plan?: string;
+    topup?: string;
+    callbackUrl?: string;
+    tenantType?: string;
+    vmProvider?: string;
+    hostType?: string;
+    deploymentType?: string;
+    amountUsd?: string;
+    exp?: string;
+    sig?: string;
+    initData?: string;
+    apiKey?: string;
+    idType?: "tg" | "email";
+  }): Promise<{ authed: boolean; checkoutIntentVerified: boolean; uid: string; idType: "tg" | "email"; error?: { message: string; status: 401 } }> {
+    let uid = body.uid;
+    let idType = body.idType ?? "tg";
+    if (body.initData && config.telegramBotToken) {
+      const result = await verifyTelegramInitData(body.initData, config.telegramBotToken);
+      if (!result.valid) {
+        return { authed: false, checkoutIntentVerified: false, uid, idType, error: { message: "Invalid Telegram initData", status: 401 } };
+      }
+      if (result.user) {
+        idType = "tg";
+        uid = String(result.user.id);
+      }
+      return { authed: true, checkoutIntentVerified: false, uid, idType };
+    }
+    if (body.apiKey) {
+      if (!config.apiKey || body.apiKey !== config.apiKey) {
+        return { authed: false, checkoutIntentVerified: false, uid, idType, error: { message: "Invalid API key", status: 401 } };
+      }
+      return { authed: true, checkoutIntentVerified: false, uid, idType };
+    }
+    if (verifyCheckoutIntent(body)) {
+      return { authed: true, checkoutIntentVerified: true, uid, idType };
+    }
+    return { authed: false, checkoutIntentVerified: false, uid, idType, error: { message: "Authentication required", status: 401 } };
+  }
+
+  // ── Gram quote (locks USD→GRAM for the checkout-intent TTL) ───────────────
+
+  app.post("/api/gram/quote", async (c) => {
+    const body = await c.req.json<{
+      chainId: ChainId;
+      token?: TokenId;
+      idType: "tg" | "email";
+      uid: string;
+      plan?: string;
+      topup?: string;
+      amountUsd?: string;
+      callbackUrl?: string;
+      initData?: string;
+      apiKey?: string;
+      exp?: string;
+      sig?: string;
+      tenantType?: string;
+      vmProvider?: string;
+      hostType?: string;
+      deploymentType?: string;
+    }>();
+
+    const auth = await authenticateCheckoutBody(body);
+    if (!auth.authed) {
+      return c.json({ error: auth.error?.message ?? "Authentication required" }, 401);
+    }
+    if (!body.chainId || !isGramChain(body.chainId)) {
+      return c.json({ error: ACCEPTED_TOKEN_ERROR }, 400);
+    }
+    if (body.token && body.token !== "gram") {
+      return c.json({ error: ACCEPTED_TOKEN_ERROR }, 400);
+    }
+    if (!auth.uid) {
+      return c.json({ error: "uid is required" }, 400);
+    }
+
+    const wallet = gramWalletForChain(config, body.chainId);
+    if (!wallet) {
+      return c.json({ error: `No wallet configured for chain ${body.chainId}` }, 503);
+    }
+
+    const amountUsd = resolveGramAmountUsd({
+      plan: body.plan,
+      topup: body.topup,
+      amountUsd: body.amountUsd,
+      checkoutIntentVerified: auth.checkoutIntentVerified,
+    });
+    if (amountUsd == null) {
+      return c.json({ error: "amountUsd or a supported plan is required" }, 400);
+    }
+
+    let rate;
+    try {
+      rate = await fetchGramUsdRate();
+    } catch (err) {
+      const msg = err instanceof GramRateUnavailable ? err.message : "GRAM/USD rate unavailable";
+      return c.json({ error: msg }, 503);
+    }
+
+    const nanograms = usdToNanograms(amountUsd, rate.rate);
+    const nowSec = Math.floor(Date.now() / 1000);
+    let expiresAtSec = nowSec + GRAM_QUOTE_TTL_SECONDS;
+    if (body.exp) {
+      const intentExp = Number(body.exp);
+      if (Number.isFinite(intentExp)) expiresAtSec = Math.min(expiresAtSec, intentExp);
+    }
+    if (expiresAtSec <= nowSec) {
+      return c.json({ error: "Checkout intent has expired" }, 400);
+    }
+    const expiresAt = new Date(expiresAtSec * 1000).toISOString();
+
+    const customer = await getOrCreateCustomer(appDb, auth.idType, auth.uid);
+    const pi = await createPaymentIntent(appDb, {
+      customerId: customer.id,
+      amount: Math.round(amountUsd * 100),
+      chainId: body.chainId,
+      token: "gram",
+      planId: body.topup ? undefined : body.plan,
+      description: "Gram quote",
+      metadata: {
+        gramQuote: true,
+        uid: auth.uid,
+        idType: auth.idType,
+        topup: body.topup ?? null,
+        callbackUrl: body.callbackUrl ?? null,
+      },
+      quoteRate: rate.rate,
+      quoteRateSource: rate.source,
+      quoteNanograms: nanograms,
+      quoteExpiresAt: expiresAt,
+      quoteAmountUsd: amountUsd,
+    });
+
+    return c.json({
+      quoteId: pi.stripe_id,
+      chainId: body.chainId,
+      token: "gram",
+      amountUsd,
+      gramUsdRate: rate.rate,
+      rateSource: rate.source,
+      nanograms,
+      gramAmount: nanogramsToGram(nanograms),
+      expiresAt,
+      expiresInSeconds: expiresAtSec - nowSec,
+      wallet,
+      comment: pi.stripe_id,
+      decimals: 9,
+    });
+  });
+
+  app.post("/api/gram/locate", async (c) => {
+    const body = await c.req.json<{
+      quoteId: string;
+      chainId: ChainId;
+      idType: "tg" | "email";
+      uid: string;
+      plan?: string;
+      topup?: string;
+      amountUsd?: string;
+      callbackUrl?: string;
+      initData?: string;
+      apiKey?: string;
+      exp?: string;
+      sig?: string;
+    }>();
+
+    const auth = await authenticateCheckoutBody(body);
+    if (!auth.authed) {
+      return c.json({ error: auth.error?.message ?? "Authentication required" }, 401);
+    }
+    if (!body.quoteId || !body.chainId || !isGramChain(body.chainId)) {
+      return c.json({ error: "quoteId and a TON chainId are required" }, 400);
+    }
+    const quote = await getPaymentIntentById(appDb, body.quoteId);
+    if (!quote || quote.token !== "gram") {
+      return c.json({ error: "Gram quote not found" }, 404);
+    }
+    const found = await findTonNativeTransferByComment(body.quoteId, body.chainId, config);
+    if (!found.ok) {
+      return c.json({ error: "Transfer not found yet", reason: found.reason }, 404);
+    }
+    return c.json({ txHash: found.transfer.txHash, comment: found.transfer.comment });
   });
 
   // ── Submit tx hash for verification (legacy) ───────────────────────────────
@@ -176,6 +397,7 @@ export function createApp(injectedDb?: DB) {
       apiKey?: string;
       exp?: string;
       sig?: string;
+      quoteId?: string;
     }>();
 
     // ── Auth (optional but recommended) ──
@@ -208,8 +430,8 @@ export function createApp(injectedDb?: DB) {
     if (!body.txHash || typeof body.txHash !== "string") {
       return c.json({ error: "txHash is required" }, 400);
     }
-    if (!body.chainId || !["base", "eth", "ton", "sol", "base_sepolia", "eth_sepolia"].includes(body.chainId)) {
-      return c.json({ error: "chainId must be base, eth, ton, sol, base_sepolia, or eth_sepolia" }, 400);
+    if (!body.chainId || !SUPPORTED_CHAINS.includes(body.chainId)) {
+      return c.json({ error: "chainId must be base, eth, ton, sol, base_sepolia, eth_sepolia, or ton_testnet" }, 400);
     }
     if (!body.idType || !["tg", "email"].includes(body.idType)) {
       return c.json({ error: "idType must be 'tg' or 'email'" }, 400);
@@ -219,12 +441,14 @@ export function createApp(injectedDb?: DB) {
     }
 
     const token = body.token || "usdt";
-    // aUSD is the Sepolia test token only. USDT/USDC stay accepted on every
-    // chain they already were; any other token, including ausd on another
-    // chain, keeps the previous 400.
-    const ausdOnEthSepolia = token === "ausd" && body.chainId === "eth_sepolia";
-    if (!["usdt", "usdc"].includes(token) && !ausdOnEthSepolia) {
-      return c.json({ error: "token must be usdt or usdc" }, 400);
+    // USDT/USDC stay accepted on every chain they already were. aUSD is
+    // eth_sepolia only. Gram is native TON only (mainnet or testnet).
+    if (!isAcceptedPaymentPair(body.chainId, token)) {
+      return c.json({ error: ACCEPTED_TOKEN_ERROR }, 400);
+    }
+
+    if (token === "gram") {
+      return handleGramPayment(c, appDb, body, token);
     }
 
     // ── Duplicate check ──
@@ -309,6 +533,163 @@ export function createApp(injectedDb?: DB) {
       );
     }
   });
+
+  async function handleGramPayment(
+    c: Context,
+    appDb: DB,
+    body: {
+      txHash: string;
+      chainId: ChainId;
+      token: TokenId;
+      idType: "tg" | "email";
+      uid: string;
+      plan?: string;
+      topup?: string;
+      tenantType?: "personal" | "team";
+      vmProvider?: "azure" | "hetzner";
+      hostType?: "vps";
+      deploymentType?: string;
+      amountUsd?: string;
+      callbackUrl?: string;
+      quoteId?: string;
+    },
+    token: TokenId,
+  ) {
+    if (!isGramChain(body.chainId)) {
+      return c.json({ error: ACCEPTED_TOKEN_ERROR }, 400);
+    }
+    if (!body.quoteId) {
+      return c.json({ error: "quoteId is required for gram payments" }, 400);
+    }
+
+    const quote = await getPaymentIntentById(appDb, body.quoteId);
+    if (!quote || quote.token !== "gram" || quote.chain_id !== body.chainId) {
+      return c.json({ error: "Gram quote not found" }, 400);
+    }
+    if (quote.status === "succeeded") {
+      return c.json({ error: "Transaction already submitted", payment: await getPaymentById(appDb, quote.stripe_id) }, 409);
+    }
+
+    const quotedNanograms = quote.quote_nanograms;
+    const quotedUsd = Number(quote.quote_amount_usd ?? quote.amount / 100);
+    if (!quotedNanograms || !Number.isFinite(quotedUsd)) {
+      return c.json({ error: "Gram quote is missing locked amount" }, 400);
+    }
+
+    const existing = await getPaymentByTx(appDb, body.txHash, body.chainId);
+    if (existing) {
+      return c.json({ error: "Transaction already submitted", payment: existing }, 409);
+    }
+
+    try {
+      await attachTxToPaymentIntent(appDb, quote.stripe_id, body.txHash, body.chainId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("duplicate key") || msg.includes("unique constraint")) {
+        return c.json({ error: "Transaction already submitted" }, 409);
+      }
+      throw err;
+    }
+
+    const paymentId = quote.stripe_id;
+
+    try {
+      const native = await verifyTonNativeTransfer(body.txHash, body.chainId, config);
+      if (!native.ok) {
+        await markPaymentFailed(appDb, paymentId);
+        const updated = await getPaymentById(appDb, paymentId);
+        const reasonText: Record<string, string> = {
+          not_found: "Transfer not found or not to our wallet",
+          unconfirmed: "Transaction is not masterchain-final",
+          wrong_recipient: "Transfer recipient does not match our wallet",
+          bounced: "Transfer was bounced",
+          aborted: "Transfer was aborted",
+          no_wallet: "No wallet configured for chain",
+        };
+        return c.json({ payment: updated, error: reasonText[native.reason] ?? "Transfer not found or not to our wallet" }, 400);
+      }
+
+      const result = native.transfer;
+      if (result.comment && result.comment !== body.quoteId) {
+        await markPaymentFailed(appDb, paymentId);
+        return c.json({
+          error: "Transfer comment does not match checkout reference",
+          payment: await getPaymentById(appDb, paymentId),
+        }, 400);
+      }
+
+      const expiresAt = quote.quote_expires_at ? Date.parse(quote.quote_expires_at) : 0;
+      const expired = !expiresAt || Date.now() > expiresAt;
+      const amountOk = gramAmountWithinTolerance(result.amountRaw, quotedNanograms);
+
+      if (expired || !amountOk) {
+        const reason = expired
+          ? "expired_quote"
+          : BigInt(result.amountRaw) < BigInt(quotedNanograms)
+            ? "underpayment"
+            : "overpayment";
+        console.error(
+          "HOLD_AND_PAGE",
+          JSON.stringify({
+            paymentId,
+            txHash: result.txHash,
+            chainId: body.chainId,
+            token,
+            reason,
+            receivedNanograms: result.amountRaw,
+            quotedNanograms,
+            quoteExpiresAt: quote.quote_expires_at,
+          }),
+        );
+        await markPaymentHeld(appDb, paymentId, {
+          reason,
+          receivedNanograms: result.amountRaw,
+          quotedNanograms,
+          txHash: result.txHash,
+        });
+        return c.json({
+          error: "Payment held for review",
+          hold: true,
+          reason,
+          payment: await getPaymentById(appDb, paymentId),
+        }, 400);
+      }
+
+      const planId = body.topup ? undefined : (body.plan ?? quote.plan_id ?? undefined);
+
+      await markPaymentVerified(appDb, paymentId, {
+        fromAddress: result.from,
+        toAddress: result.to,
+        amountRaw: result.amountRaw,
+        amountUsd: quotedUsd,
+        blockNumber: result.blockNumber,
+        planId,
+      });
+
+      const verified = await getPaymentById(appDb, paymentId);
+
+      if (body.callbackUrl && config.callbackSecret && verified) {
+        sendCallback(body.callbackUrl, verified, {
+          topup: body.topup,
+          tenantType: body.tenantType,
+          vmProvider: body.vmProvider,
+          hostType: body.hostType,
+          deploymentType: body.deploymentType,
+        }).catch((err) =>
+          console.error("Callback error:", err),
+        );
+      }
+
+      return c.json({ payment: verified });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await markPaymentFailed(appDb, paymentId);
+      return c.json(
+        { error: `Verification failed: ${msg}`, payment: await getPaymentById(appDb, paymentId) },
+        500,
+      );
+    }
+  }
 
   // ── Check payment status (legacy) ──────────────────────────────────────────
 

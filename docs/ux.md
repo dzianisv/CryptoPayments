@@ -34,15 +34,16 @@ User picks a blockchain network:
 | Base          | Any EVM wallet  | `0x2105`   | Default        |
 | Ethereum      | Any EVM wallet  | `0x1`      |                |
 | Solana        | Phantom         | —          |                |
-| TON           | TonConnect      | —          |                |
+| TON           | TonConnect      | —          | USDT, USDC, Gram |
 | Base Sepolia  | Any EVM wallet  | `0x14a34`  | Testnet only   |
 | Ethereum Sepolia | Any EVM wallet | `0xaa36a7` | Testnet only |
+| TON Testnet   | TonConnect      | —          | Gram only, `?test=true` |
 
-**Testnet visibility**: Base Sepolia and Ethereum Sepolia are hidden by default. Only shown when URL contains `?test=true`. This prevents end users from accidentally selecting a testnet.
+**Testnet visibility**: Base Sepolia, Ethereum Sepolia, and TON Testnet are hidden by default. Only shown when URL contains `?test=true`. This prevents end users from accidentally selecting a testnet.
 
 ### Step 2 — Choose Token
 
-The SPA picker offers USDC (default) and USDT. It does not offer aUSD. What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
+The SPA picker offers USDC (default) and USDT. On TON it also offers Gram. On TON Testnet it offers Gram only. It does not offer aUSD. What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
 
 ### Step 3 — Connect Wallet & Pay
 
@@ -55,19 +56,21 @@ SPA detects available wallets and shows the appropriate connect button. If no wa
   - ethers.js v6 wraps the 4902 error three different ways; all are detected
   - **WalletConnect v2** (Telegram WebApp / mobile browsers, where no `window.ethereum` exists): button labeled **"Connect with WalletConnect"**, shown when the build carries a WalletConnect project id (`NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`, set from the `WALLETCONNECT_PROJECT_ID` repo variable in the deploy workflow's Build step). The session is established via `@walletconnect/ethereum-provider` with the user-selected chain requested at connect time, and the same ethers.js transfer then runs over the WalletConnect provider. A **"WalletConnect docs"** link (https://docs.walletconnect.com/) sits with the EVM connect controls. With no project id configured, the page behaves exactly as the injected-only flow above.
 - **Solana**: Detects `window.phantom.solana` -> `connect()`. SPL token transfer via `@solana/spl-token`.
-- **TON**: TonConnect UI SDK modal. Jetton transfer via TEP-74 standard (`@ton/core`).
+- **TON**: TonConnect UI SDK modal. USDT/USDC use a Jetton transfer via TEP-74 (`@ton/core`). Gram uses a native TON transfer of the locked nanogram amount, with the checkout quote id as the text comment.
+- **Gram fallback**: if the customer cannot connect a wallet, the page shows the receiving address, the `ton://transfer/<ADDRESS>?amount=<nanograms>&text=<comment>` deep link, and a QR code of that link. **I've paid** asks the API to locate the incoming transfer by comment.
 
-**No raw wallet addresses are shown to users.** The SPA auto-constructs the transaction using wallet addresses from the API config.
+**USDT/USDC checkout does not show raw wallet addresses.** Gram checkout shows the receiving address because the deep-link fallback needs it.
 
 ### Step 4 — Review & Send
 
 Page shows:
 - Plan name + price (fetched from `/api/config` `.prices`)
+- For Gram: locked GRAM amount, quote expiry countdown, receiving address
 - Connected wallet address (truncated)
-- "Pay $X.XX USDC/USDT" button
+- "Pay $X.XX USDC/USDT" button, or "Pay X.XX GRAM" for Gram
 
 User clicks "Pay":
-1. SPA constructs ERC-20 `transfer()` (EVM), SPL transfer (Solana), or Jetton transfer (TON)
+1. SPA constructs ERC-20 `transfer()` (EVM), SPL transfer (Solana), Jetton transfer (TON USDT/USDC), or a native Gram transfer (TON Gram)
 2. Wallet popup asks user to sign
 3. SPA captures the tx hash from the wallet response
 
@@ -96,22 +99,25 @@ Page shows success state. If opened from Telegram, auto-closes after 3 seconds v
 
 ## API Endpoints (consumed by SPA)
 
-`POST /api/payment` accepts a `chainId` and `token` only in these pairs (the check in `src/server.ts`). An omitted `token` defaults to `usdt`. `ausd` on any other chain, and any other token value, is `400 {"error":"token must be usdt or usdc"}`.
+`POST /api/payment` accepts a `chainId` and `token` only in these pairs (the check in `src/server.ts`). An omitted `token` defaults to `usdt`. `ausd` on any other chain, `gram` on any chain other than `ton` or `ton_testnet`, and any other token value, is `400 {"error":"token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)"}`.
 
 | `chainId` | Accepted `token` |
 |---|---|
 | `base` | `usdt`, `usdc` |
 | `eth` | `usdt`, `usdc` |
-| `ton` | `usdt`, `usdc` |
+| `ton` | `usdt`, `usdc`, `gram` |
 | `sol` | `usdt`, `usdc` |
 | `base_sepolia` | `usdt`, `usdc` |
 | `eth_sepolia` | `usdt`, `usdc`, `ausd` |
+| `ton_testnet` | `gram` |
 
-`base_sepolia` and `eth_sepolia` USDT contract entries are `0x`, so `usdt` passes the check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals.
+`base_sepolia` and `eth_sepolia` USDT contract entries are `0x`, so `usdt` passes the check and then fails verification. aUSD on `eth_sepolia` is `0xfCCfda616e5107AC579712C5A461397f88e8e3f2`, 6 decimals. Gram is native TON, 9 decimals, no contract. Quote lock: `POST /api/gram/quote`.
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
 | `GET` | `/api/config` | None | Wallets, prices, tokens, chains |
+| `POST` | `/api/gram/quote` | `initData`, `apiKey`, or signed checkout | Lock a Gram quote for 30 minutes |
+| `POST` | `/api/gram/locate` | `initData`, `apiKey`, or signed checkout | Find a Gram transfer by quote comment |
 | `POST` | `/api/payment` | `initData` or `apiKey` | Submit tx hash for verification |
 | `GET` | `/api/payment/:id` | None | Check payment status |
 | `GET` | `/v1/checkout/sessions/:id` | API key | Get checkout session details |

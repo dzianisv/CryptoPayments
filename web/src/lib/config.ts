@@ -4,8 +4,8 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ||
   "https://crypto-payments.agentpod.agentlabs.cc";
 
-export type ChainId = "base" | "eth" | "sol" | "ton" | "base_sepolia" | "eth_sepolia";
-export type TokenId = "usdc" | "usdt";
+export type ChainId = "base" | "eth" | "sol" | "ton" | "base_sepolia" | "eth_sepolia" | "ton_testnet";
+export type TokenId = "usdc" | "usdt" | "gram";
 
 export interface AppConfig {
   wallets: Record<ChainId, string>;
@@ -30,6 +30,37 @@ export interface PaymentRequest {
   initData?: string;
   exp?: string;
   sig?: string;
+  quoteId?: string;
+}
+
+export interface GramQuoteRequest {
+  chainId: ChainId;
+  token: "gram";
+  idType: "tg" | "email";
+  uid: string;
+  plan?: string;
+  topup?: string;
+  amountUsd?: string;
+  callbackUrl?: string;
+  initData?: string;
+  exp?: string;
+  sig?: string;
+}
+
+export interface GramQuote {
+  quoteId: string;
+  chainId: ChainId;
+  token: "gram";
+  amountUsd: number;
+  gramUsdRate: number;
+  rateSource: string;
+  nanograms: string;
+  gramAmount: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+  wallet: string;
+  comment: string;
+  decimals: number;
 }
 
 export interface PaymentResult {
@@ -52,12 +83,24 @@ export const CHAINS: { id: ChainId; name: string; icon: string; testnet?: boolea
   { id: "ton", name: "TON", icon: "💎" },
   { id: "base_sepolia", name: "Base Sepolia", icon: "🧪", testnet: true },
   { id: "eth_sepolia", name: "Eth Sepolia", icon: "🧪", testnet: true },
+  { id: "ton_testnet", name: "TON Testnet", icon: "🧪", testnet: true },
 ];
 
 export const TOKENS: { id: TokenId; name: string }[] = [
   { id: "usdc", name: "USDC" },
   { id: "usdt", name: "USDT" },
+  { id: "gram", name: "Gram" },
 ];
+
+export function tokensForChain(chain: ChainId): { id: TokenId; name: string }[] {
+  if (chain === "ton") return TOKENS;
+  if (chain === "ton_testnet") return [{ id: "gram", name: "Gram" }];
+  return TOKENS.filter((t) => t.id !== "gram");
+}
+
+export function isTonChain(chain: ChainId): boolean {
+  return chain === "ton" || chain === "ton_testnet";
+}
 
 // EVM chain IDs for wallet_switchEthereumChain
 export const EVM_CHAIN_IDS: Record<string, string> = {

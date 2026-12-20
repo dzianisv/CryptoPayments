@@ -2,6 +2,16 @@ import { createPublicClient, http, parseAbiItem, type Address, formatUnits } fro
 import { base, baseSepolia, mainnet, sepolia } from "viem/chains";
 import type { ChainId, Config, TokenId } from "./config.js";
 import { TOKEN_ADDRESSES } from "./config.js";
+import {
+  decodeTonComment,
+  fetchRecentTonTransactions,
+  fetchTonTransaction,
+  gramRpcForChain,
+  gramWalletForChain,
+  resolveAddressFriendly,
+  tonAddressesEqual,
+  type TonV3Transaction,
+} from "./gram.js";
 
 /** ERC-20 Transfer event signature */
 const TRANSFER_EVENT = parseAbiItem(
@@ -19,6 +29,138 @@ export interface VerifiedTransfer {
   token: TokenId;
   blockNumber: number;
   txHash: string;
+  /** Text comment on a native Gram transfer, when present. */
+  comment?: string | null;
+}
+
+export type NativeTonRejectReason =
+  | "not_found"
+  | "unconfirmed"
+  | "wrong_recipient"
+  | "bounced"
+  | "aborted"
+  | "no_wallet";
+
+export interface NativeTonVerifyFailure {
+  ok: false;
+  reason: NativeTonRejectReason;
+}
+
+export interface NativeTonVerifySuccess {
+  ok: true;
+  transfer: VerifiedTransfer;
+}
+
+export type NativeTonVerifyResult = NativeTonVerifySuccess | NativeTonVerifyFailure;
+
+function isMasterchainFinal(tx: TonV3Transaction): boolean {
+  if (tx.emulated === true) return false;
+  if (typeof tx.mc_block_seqno !== "number" || tx.mc_block_seqno <= 0) return false;
+  if (tx.finality !== undefined && tx.finality !== "finalized" && tx.finality !== 1) {
+    // TonCenter v3 reports the string "finalized" on included, masterchain-final txs.
+    if (typeof tx.finality === "string" && tx.finality !== "finalized") return false;
+  }
+  return true;
+}
+
+function inspectNativeTonTx(
+  tx: TonV3Transaction,
+  recipientWallet: string,
+  addressBook?: Record<string, { user_friendly?: string }>,
+): NativeTonVerifyResult {
+  if (!isMasterchainFinal(tx)) {
+    return { ok: false, reason: "unconfirmed" };
+  }
+  if (tx.description?.aborted) {
+    return { ok: false, reason: "aborted" };
+  }
+  const inMsg = tx.in_msg;
+  if (!inMsg) return { ok: false, reason: "not_found" };
+  if (inMsg.bounced === true) {
+    return { ok: false, reason: "bounced" };
+  }
+
+  const destFriendly = resolveAddressFriendly(inMsg.destination, addressBook);
+  const accountFriendly = resolveAddressFriendly(tx.account, addressBook);
+  const destOk =
+    tonAddressesEqual(inMsg.destination, recipientWallet) ||
+    tonAddressesEqual(destFriendly, recipientWallet);
+  const accountOk =
+    tonAddressesEqual(tx.account, recipientWallet) ||
+    tonAddressesEqual(accountFriendly, recipientWallet);
+  if (!destOk || !accountOk) {
+    return { ok: false, reason: "wrong_recipient" };
+  }
+
+  const amountRaw = inMsg.value ?? "0";
+  const comment = decodeTonComment(inMsg);
+  const from =
+    resolveAddressFriendly(inMsg.source, addressBook) || inMsg.source || "unknown";
+
+  return {
+    ok: true,
+    transfer: {
+      from,
+      to: recipientWallet,
+      amountRaw,
+      // USD is applied later from the locked quote; native Gram is not a stablecoin.
+      amountUsd: 0,
+      token: "gram",
+      blockNumber: Number(tx.lt ?? 0),
+      txHash: tx.hash,
+      comment,
+    },
+  };
+}
+
+/**
+ * Verify a native Gram (TON) transfer. Reads `/transactions`, never
+ * `/jetton/transfers`. Requires masterchain finality, our receiving wallet,
+ * and a non-bounced incoming message.
+ */
+export async function verifyTonNativeTransfer(
+  txHash: string,
+  chainId: "ton" | "ton_testnet",
+  config: Config,
+): Promise<NativeTonVerifyResult> {
+  const recipientWallet = gramWalletForChain(config, chainId);
+  if (!recipientWallet) {
+    throw new Error(`No wallet configured for chain ${chainId}`);
+  }
+
+  const apiBase = gramRpcForChain(config, chainId);
+  const found = await fetchTonTransaction(txHash, apiBase);
+  if (!found) return { ok: false, reason: "not_found" };
+  const result = inspectNativeTonTx(found.tx, recipientWallet, found.addressBook);
+  if (result.ok) {
+    result.transfer.txHash = found.tx.hash || txHash;
+  }
+  return result;
+}
+
+/**
+ * Locate a native Gram transfer to our wallet whose text comment matches
+ * the checkout reference. Used by the deep-link / QR fallback after the
+ * customer pays from a wallet that cannot return a hash to the page.
+ */
+export async function findTonNativeTransferByComment(
+  comment: string,
+  chainId: "ton" | "ton_testnet",
+  config: Config,
+): Promise<NativeTonVerifyResult> {
+  const recipientWallet = gramWalletForChain(config, chainId);
+  if (!recipientWallet) {
+    throw new Error(`No wallet configured for chain ${chainId}`);
+  }
+  const apiBase = gramRpcForChain(config, chainId);
+  const data = await fetchRecentTonTransactions(recipientWallet, apiBase, 30);
+  for (const tx of data.transactions ?? []) {
+    const inspected = inspectNativeTonTx(tx, recipientWallet, data.address_book);
+    if (inspected.ok && inspected.transfer.comment === comment) {
+      return inspected;
+    }
+  }
+  return { ok: false, reason: "not_found" };
 }
 
 /**
@@ -423,6 +565,7 @@ export async function verifyTransfer(
   txHash: string,
   chainId: ChainId,
   config: Config,
+  token?: TokenId,
 ): Promise<VerifiedTransfer | null> {
   switch (chainId) {
     case "base":
@@ -431,7 +574,17 @@ export async function verifyTransfer(
     case "eth_sepolia":
       return verifyEvmTransfer(txHash, chainId, config);
     case "ton":
+      if (token === "gram") {
+        const native = await verifyTonNativeTransfer(txHash, "ton", config);
+        return native.ok ? native.transfer : null;
+      }
       return verifyTonTransfer(txHash, config);
+    case "ton_testnet":
+      if (token && token !== "gram") return null;
+      {
+        const native = await verifyTonNativeTransfer(txHash, "ton_testnet", config);
+        return native.ok ? native.transfer : null;
+      }
     case "sol":
       return verifySolTransfer(txHash, config);
     default:

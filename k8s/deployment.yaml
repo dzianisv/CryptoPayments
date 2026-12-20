@@ -130,6 +130,14 @@ spec:
                 secretKeyRef:
                   name: crypto-payments-secret
                   key: WALLET_TON
+            # Optional. Staging / E2E Gram on TON testnet. Must not fall back
+            # to WALLET_TON. Omit on mainnet-only deployments.
+            - name: WALLET_TON_TESTNET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-payments-secret
+                  key: WALLET_TON_TESTNET
+                  optional: true
             - name: WALLET_SOL
               valueFrom:
                 secretKeyRef:

@@ -7,6 +7,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@/lib/api", () => ({
   fetchConfig: vi.fn(),
   submitPayment: vi.fn(),
+  fetchGramQuote: vi.fn(),
+  locateGramTransfer: vi.fn(),
 }));
 
 // Mock wallet modules
@@ -24,6 +26,8 @@ vi.mock("@/lib/wallets/solana", () => ({
 
 vi.mock("@/lib/wallets/ton", () => ({
   buildTonTransferMessage: vi.fn(),
+  buildGramTransferMessage: vi.fn(),
+  buildGramDeepLink: vi.fn(() => "ton://transfer/TONWallet456?amount=1&text=pi_test"),
 }));
 
 vi.mock("@tonconnect/ui-react", () => ({
@@ -42,16 +46,18 @@ const mockConfig = {
     sol: "SolWallet123",
     ton: "TONWallet456",
     base_sepolia: "0xSepoliaWallet",
+    ton_testnet: "TONTestnetWallet",
   },
   prices: { byok: 5, starter: 5, pro: 25, max: 100 },
   tokens: {
     base: { usdc: "0xBaseUSDC", usdt: "0xBaseUSDT" },
     eth: { usdc: "0xEthUSDC", usdt: "0xEthUSDT" },
     sol: { usdc: "SolUSDC", usdt: "SolUSDT" },
-    ton: { usdc: "TonUSDC", usdt: "TonUSDT" },
+    ton: { usdc: "TonUSDC", usdt: "TonUSDT", gram: "" },
     base_sepolia: { usdc: "0xSepoliaUSDC", usdt: "0x" },
+    ton_testnet: { usdc: "0x", usdt: "0x", gram: "" },
   },
-  chains: ["base", "eth", "sol", "ton", "base_sepolia"],
+  chains: ["base", "eth", "sol", "ton", "base_sepolia", "ton_testnet"],
 };
 
 function setUrlParams(params: Record<string, string>) {
@@ -153,6 +159,17 @@ describe("PayPage", () => {
       expect(screen.getByText("USDC")).toBeInTheDocument();
     });
     expect(screen.getByText("USDT")).toBeInTheDocument();
+    expect(screen.queryByText("Gram")).not.toBeInTheDocument();
+  });
+
+  it("offers Gram when TON is selected", async () => {
+    const user = userEvent.setup();
+    render(<PayPage />);
+    await waitFor(() => {
+      expect(screen.getByText("TON")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("TON"));
+    expect(screen.getByText("Gram")).toBeInTheDocument();
   });
 
   it("updates amount display when changing chain", async () => {

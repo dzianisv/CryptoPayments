@@ -59,9 +59,18 @@ not re-run by a later `kubectl apply`, and `schema.sql` uses
 that already exists.
 
 A later migration (for example
-`supabase/migrations/20261215120000_add_eth_sepolia_ausd.sql`) has to be
+`supabase/migrations/20261215120000_add_eth_sepolia_ausd.sql` or
+`supabase/migrations/20261220120000_add_ton_gram.sql`) has to be
 applied by hand against database `crypto_payments` on CNPG Cluster
-`crypto-payments-db`, after a `pg_dump`. The reverse SQL is
+`crypto-payments-db`, after a `pg_dump`. Apply with
+`psql --single-transaction`. Confirm live CHECK names first (see
+`k8s/README.md`). The reverse SQL for Gram is
+`supabase/rollbacks/20261220120000_add_ton_gram.down.sql`; it fails if
+`gram` or `ton_testnet` rows exist. The reverse SQL for aUSD is
 `supabase/rollbacks/20261215120000_add_eth_sepolia_ausd.down.sql`.
 `k8s/schema.sql` is updated in the same change so a fresh install matches;
 that update does not migrate the live database.
+
+Gram testnet (`chainId: ton_testnet`) needs `WALLET_TON_TESTNET` and
+optionally `RPC_TON_TESTNET` (default `https://testnet.toncenter.com/api/v3`).
+It must not reuse `WALLET_TON`. Design: `docs/design-gram.md`.

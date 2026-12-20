@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import type { ChainId, TokenId } from "@/lib/config";
-import { EVM_CHAINS } from "@/lib/config";
+import { EVM_CHAINS, isTonChain } from "@/lib/config";
 import { isEvmAvailable, connectEvm, sendEvmTransfer } from "@/lib/wallets/evm";
 import {
   isWalletConnectConfigured,
@@ -10,7 +10,7 @@ import {
   disconnectWalletConnect,
 } from "@/lib/wallets/walletconnect";
 import { isSolanaAvailable, connectSolana, sendSolanaTransfer } from "@/lib/wallets/solana";
-import { buildTonTransferMessage } from "@/lib/wallets/ton";
+import { buildGramTransferMessage, buildTonTransferMessage } from "@/lib/wallets/ton";
 import { useTonConnectUI, useTonAddress } from "@tonconnect/ui-react";
 import type { StatusType } from "./status-message";
 import type { Signer } from "ethers";
@@ -57,6 +57,9 @@ interface WalletConnectProps {
   onTxSent: (txHash: string) => void;
   disabled?: boolean;
   onStatus: (type: StatusType, message: string) => void;
+  gramNanograms?: string;
+  gramComment?: string;
+  gramAmount?: string;
 }
 
 export function WalletConnect({
@@ -68,6 +71,9 @@ export function WalletConnect({
   onTxSent,
   disabled,
   onStatus,
+  gramNanograms,
+  gramComment,
+  gramAmount,
 }: WalletConnectProps) {
   const [connectedAddress, setConnectedAddress] = useState<string | null>(null);
   const [evmSigner, setEvmSigner] = useState<Signer | null>(null);
@@ -81,7 +87,8 @@ export function WalletConnect({
 
   const isEvm = EVM_CHAINS.includes(chain);
   const isSol = chain === "sol";
-  const isTon = chain === "ton";
+  const isTon = isTonChain(chain);
+  const isGram = token === "gram";
 
   // Reset wallet state when chain changes
   useEffect(() => {
@@ -180,6 +187,17 @@ export function WalletConnect({
       } else if (isSol) {
         const mintAddr = tokenAddress;
         txHash = await sendSolanaTransfer(mintAddr, walletAddress, amount);
+      } else if (isTon && isGram) {
+        if (!gramNanograms || !gramComment) {
+          throw new Error("Gram quote is required before sending");
+        }
+        const txMessage = buildGramTransferMessage({
+          toAddress: walletAddress,
+          nanograms: gramNanograms,
+          comment: gramComment,
+        });
+        const result = await tonConnectUI.sendTransaction(txMessage);
+        txHash = result.boc;
       } else if (isTon) {
         // Build TEP-74 jetton transfer message and send via TonConnect
         const txMessage = buildTonTransferMessage({
@@ -285,7 +303,9 @@ export function WalletConnect({
                 Sending...
               </span>
             ) : (
-              `Pay $${amount.toFixed(2)} ${token.toUpperCase()}`
+              isGram && gramAmount
+                ? `Pay ${gramAmount} GRAM`
+                : `Pay $${amount.toFixed(2)} ${token.toUpperCase()}`
             )}
           </button>
         </>

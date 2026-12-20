@@ -621,10 +621,11 @@ const wallets: {
 const acceptedPayments = [
   { chainId: "base", tokens: "usdt, usdc" },
   { chainId: "eth", tokens: "usdt, usdc" },
-  { chainId: "ton", tokens: "usdt, usdc" },
+  { chainId: "ton", tokens: "usdt, usdc, gram" },
   { chainId: "sol", tokens: "usdt, usdc" },
   { chainId: "base_sepolia", tokens: "usdt, usdc" },
   { chainId: "eth_sepolia", tokens: "usdt, usdc, ausd" },
+  { chainId: "ton_testnet", tokens: "gram" },
 ];
 
 const endpoints = [
@@ -634,6 +635,7 @@ const endpoints = [
   { methods: ["POST", "GET"], path: "/v1/checkout/sessions", desc: "Hosted checkout sessions with success / cancel / callback URLs" },
   { methods: ["GET"], path: "/v1/events", desc: "Webhook event log — poll what happened instead of guessing" },
   { methods: ["GET"], path: "/api/config", desc: "Public configuration: chains, tokens, prices, settlement wallets" },
+  { methods: ["POST"], path: "/api/gram/quote", desc: "Lock a USD to Gram quote for 30 minutes on ton or ton_testnet" },
   { methods: ["POST"], path: "/api/payment", desc: "Submit a payment transaction for on-chain verification" },
   { methods: ["POST"], path: "/x402/checkout", desc: "x402-payable route: pay 0.01 USDC (Base Sepolia) to create a checkout session — no API key, the payment is the authorization" },
 ];
@@ -649,7 +651,7 @@ const faqs = [
   },
   {
     q: "Which chains and tokens are supported?",
-    a: "POST /api/payment accepts usdt and usdc on base, eth, ton, sol, base_sepolia, and eth_sepolia, and ausd only on eth_sepolia. Any other pair is rejected. The API reference table lists each chainId and its accepted token values. Customers can pay with WalletConnect, MetaMask, Phantom, or Tonkeeper, or by scanning a QR code. The hosted checkout picker offers USDC and USDT, not aUSD.",
+    a: "POST /api/payment accepts usdt and usdc on base, eth, ton, sol, base_sepolia, and eth_sepolia, ausd only on eth_sepolia, and gram only on ton or ton_testnet. Any other pair is rejected. The API reference table lists each chainId and its accepted token values. Customers can pay with WalletConnect, MetaMask, Phantom, Tonkeeper, or Telegram Money, or by scanning a QR code. The hosted checkout picker offers USDC and USDT, plus Gram on TON, and does not offer aUSD.",
   },
   {
     q: "Can I bill subscriptions with it?",
@@ -1059,9 +1061,12 @@ export function SdkContent({ url }: { url: string }) {
             accepts only these pairs. An omitted token defaults to{" "}
             <code className="font-mono text-[0.9em] text-zinc-200">usdt</code>.{" "}
             <code className="font-mono text-[0.9em] text-zinc-200">ausd</code> on any other
-            chain, and any other token, is{" "}
+            chain, <code className="font-mono text-[0.9em] text-zinc-200">gram</code> on any
+            chain other than <code className="font-mono text-[0.9em] text-zinc-200">ton</code> or{" "}
+            <code className="font-mono text-[0.9em] text-zinc-200">ton_testnet</code>, and any
+            other token, is{" "}
             <code className="font-mono text-[0.9em] text-zinc-200">
-              400 {`{"error":"token must be usdt or usdc"}`}
+              400 {`{"error":"token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)"}`}
             </code>
             . <code className="font-mono text-[0.9em] text-zinc-200">base_sepolia</code> and{" "}
             <code className="font-mono text-[0.9em] text-zinc-200">eth_sepolia</code> have no
@@ -1577,8 +1582,8 @@ export function SdkContent({ url }: { url: string }) {
           </div>
           <p className="mt-12 border-t border-white/[0.06] pt-6 text-sm text-zinc-600">
             POST /api/payment accepts usdt and usdc on base, eth, ton, sol, base_sepolia,
-            and eth_sepolia, and ausd only on eth_sepolia. Open source under the MIT
-            License.
+            and eth_sepolia, ausd only on eth_sepolia, and gram only on ton or ton_testnet.
+            Open source under the MIT License.
           </p>
         </div>
       </footer>

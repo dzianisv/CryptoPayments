@@ -108,7 +108,7 @@ describe("Server API", () => {
       expect(body.prices.starter).toBe(5);
       expect(body.prices.pro).toBe(25);
       expect(body.prices.max).toBe(100);
-      expect(body.chains).toEqual(["base", "eth", "ton", "sol", "base_sepolia", "eth_sepolia"]);
+      expect(body.chains).toEqual(["base", "eth", "ton", "sol", "base_sepolia", "eth_sepolia", "ton_testnet"]);
     });
 
     it("returns wallet addresses for all chains", async () => {
@@ -685,7 +685,7 @@ describe("Server API", () => {
 
       expect(res.status).toBe(400);
       const body = await res.json();
-      expect(body.error).toBe("token must be usdt or usdc");
+      expect(body.error).toBe("token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)");
       expect(mockedVerifyTransfer).not.toHaveBeenCalled();
     });
 
@@ -745,7 +745,26 @@ describe("Server API", () => {
 
       expect(res.status).toBe(400);
       const body = await res.json();
-      expect(body.error).toBe("token must be usdt or usdc");
+      expect(body.error).toBe("token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)");
+      expect(mockedVerifyTransfer).not.toHaveBeenCalled();
+    });
+
+    it("rejects gram on a non-TON chain", async () => {
+      const res = await app.request("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txHash: "0xgram_on_base",
+          chainId: "base",
+          token: "gram",
+          idType: "tg",
+          uid: "42",
+          apiKey: "test-api-key",
+        }),
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error).toBe("token must be usdt, usdc, ausd (eth_sepolia only), or gram (ton or ton_testnet only)");
       expect(mockedVerifyTransfer).not.toHaveBeenCalled();
     });
   });

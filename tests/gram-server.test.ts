@@ -1,0 +1,407 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { DB } from "../src/db.js";
+
+process.env.DATABASE_URL = "postgresql://test:test@localhost:5432/test";
+process.env.API_KEY = "test-api-key";
+process.env.CALLBACK_SECRET = "test-callback-secret";
+process.env.CHECKOUT_SECRET = "test-callback-secret";
+process.env.WALLET_TON = "EQMainnetGramWallet";
+process.env.WALLET_TON_TESTNET = "EQTestnetGramWallet";
+process.env.WALLET_BASE = "0xTestBaseWallet";
+process.env.WALLET_ETH = "0xTestEthWallet";
+process.env.WALLET_SOL = "TestSolWallet";
+process.env.PORT = "0";
+
+vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
+
+vi.mock("../src/rates.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/rates.js")>();
+  return {
+    ...actual,
+    fetchGramUsdRate: vi.fn(async () => ({
+      rate: 0.75,
+      source: "coingecko:the-open-network",
+      fetchedAt: new Date().toISOString(),
+    })),
+  };
+});
+
+vi.mock("../src/verify.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/verify.js")>();
+  return {
+    ...actual,
+    verifyTransfer: vi.fn(),
+    verifyTonNativeTransfer: vi.fn(),
+  };
+});
+
+import { createMockPool } from "./mock-pool.js";
+
+const { createApp } = await import("../src/server.js");
+const { verifyTonNativeTransfer, verifyTransfer } = await import("../src/verify.js");
+const { fetchGramUsdRate, usdToNanograms } = await import("../src/rates.js");
+const mockedNative = vi.mocked(verifyTonNativeTransfer);
+const mockedJetton = vi.mocked(verifyTransfer);
+
+async function createQuote(app: ReturnType<typeof createApp>, chainId = "ton") {
+  const res = await app.request("/api/gram/quote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chainId,
+      token: "gram",
+      idType: "tg",
+      uid: "42",
+      plan: "byok",
+      apiKey: "test-api-key",
+    }),
+  });
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+describe("Gram API", () => {
+  let app: ReturnType<typeof createApp>;
+  let mockDb: DB;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDb = createMockPool();
+    app = createApp(mockDb);
+    vi.mocked(fetchGramUsdRate).mockResolvedValue({
+      rate: 0.75,
+      source: "coingecko:the-open-network",
+      fetchedAt: new Date().toISOString(),
+    });
+  });
+
+  it("lists gram on ton in /api/config", async () => {
+    const res = await app.request("/api/config");
+    const body = await res.json();
+    expect(body.chains).toContain("ton");
+    expect(body.chains).toContain("ton_testnet");
+    expect(body.tokens.ton.gram).toBe("");
+    expect(body.wallets.ton).toBe("EQMainnetGramWallet");
+  });
+
+  it("locks a 30-minute quote with rate, source, and nanograms", async () => {
+    const quote = await createQuote(app);
+    expect(quote.token).toBe("gram");
+    expect(quote.chainId).toBe("ton");
+    expect(quote.amountUsd).toBe(5);
+    expect(quote.gramUsdRate).toBe(0.75);
+    expect(quote.rateSource).toBe("coingecko:the-open-network");
+    expect(quote.nanograms).toBe(usdToNanograms(5, 0.75));
+    expect(quote.comment).toBe(quote.quoteId);
+    expect(quote.expiresInSeconds).toBeGreaterThan(29 * 60);
+    expect(quote.wallet).toBe("EQMainnetGramWallet");
+  });
+
+  it("returns 503 when the rate source is unavailable", async () => {
+    const { GramRateUnavailable } = await import("../src/rates.js");
+    vi.mocked(fetchGramUsdRate).mockRejectedValueOnce(new GramRateUnavailable("GRAM/USD rate unavailable"));
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(503);
+  });
+
+  it("rejects a gram quote on base", async () => {
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "base",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("verifies a matching native transfer and records the locked USD amount", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-ok",
+        comment: quote.comment,
+      },
+    });
+
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-ok",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.payment.status).toBe("verified");
+    expect(body.payment.token).toBe("gram");
+    expect(body.payment.chain_id).toBe("ton");
+    expect(body.payment.amount_usd).toBe(5);
+    expect(mockedJetton).not.toHaveBeenCalled();
+  });
+
+  it("holds an underpayment and does not credit it", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: "1",
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-under",
+        comment: quote.comment,
+      },
+    });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-under",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.hold).toBe(true);
+    expect(body.reason).toBe("underpayment");
+    expect(body.payment.status).toBe("failed");
+  });
+
+  it("holds an overpayment and does not credit it", async () => {
+    const quote = await createQuote(app);
+    const over = (BigInt(quote.nanograms) * 2n).toString();
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: over,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-over",
+        comment: quote.comment,
+      },
+    });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-over",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.reason).toBe("overpayment");
+  });
+
+  it("holds a payment after quote expiry", async () => {
+    const quote = await createQuote(app);
+    await mockDb.query(
+      `UPDATE "payment_intents" SET "quote_expires_at" = $1 WHERE "stripe_id" = $2`,
+      [new Date(Date.now() - 1000).toISOString(), quote.quoteId],
+    );
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-late",
+        comment: quote.comment,
+      },
+    });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-late",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.reason).toBe("expired_quote");
+    expect(body.hold).toBe(true);
+  });
+
+  it("rejects a replayed tx hash", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValue({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-replay",
+        comment: quote.comment,
+      },
+    });
+    const payload = {
+      txHash: "gram-replay",
+      chainId: "ton",
+      token: "gram",
+      quoteId: quote.quoteId,
+      idType: "tg",
+      uid: "42",
+      plan: "byok",
+      apiKey: "test-api-key",
+    };
+    const first = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    expect(first.status).toBe(200);
+    const second = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    expect(second.status).toBe(409);
+  });
+
+  it("rejects a bounced transfer", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "bounced" });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-bounce",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/bounced/i);
+  });
+
+  it("rejects a wrong recipient", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "wrong_recipient" });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-wrong",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/recipient/i);
+  });
+
+  it("rejects gram on sol", async () => {
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-sol",
+        chainId: "sol",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("keeps USDT on TON on the jetton verify path", async () => {
+    mockedJetton.mockResolvedValueOnce({
+      from: "EQSender",
+      to: "EQMainnetGramWallet",
+      amountRaw: "5000000",
+      amountUsd: 5,
+      token: "usdt",
+      blockNumber: 1,
+      txHash: "jetton-usdt",
+    });
+    const res = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "jetton-usdt",
+        chainId: "ton",
+        token: "usdt",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(mockedNative).not.toHaveBeenCalled();
+    expect(mockedJetton).toHaveBeenCalled();
+  });
+});

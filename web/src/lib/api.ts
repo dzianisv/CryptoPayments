@@ -1,6 +1,6 @@
 // API client for the CryptoPayments Edge Function
 
-import { API_BASE, type AppConfig, type PaymentRequest, type PaymentResult } from "./config";
+import { API_BASE, type AppConfig, type GramQuote, type GramQuoteRequest, type PaymentRequest, type PaymentResult } from "./config";
 
 // #6072 (b): the config fetch was unbounded — a hung/slow /api/config kept the
 // pay page on its loading spinner forever (page.tsx renders "Select network"
@@ -47,4 +47,42 @@ export async function checkPaymentStatus(id: string): Promise<PaymentResult> {
   const res = await fetch(`${API_BASE}/api/payment/${id}`);
   if (!res.ok) throw new Error(`Payment not found: ${res.status}`);
   return res.json();
+}
+
+export async function fetchGramQuote(body: GramQuoteRequest): Promise<GramQuote> {
+  const res = await fetch(`${API_BASE}/api/gram/quote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || `Quote failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function locateGramTransfer(body: {
+  quoteId: string;
+  chainId: string;
+  idType: "tg" | "email";
+  uid: string;
+  plan?: string;
+  topup?: string;
+  amountUsd?: string;
+  callbackUrl?: string;
+  initData?: string;
+  exp?: string;
+  sig?: string;
+}): Promise<{ txHash: string }> {
+  const res = await fetch(`${API_BASE}/api/gram/locate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || `Transfer not found (${res.status})`);
+  }
+  return data;
 }
