@@ -10,6 +10,11 @@ It is added as `token: "gram"` on `chainId: "ton"` and, for staging, `chainId: "
 Existing USDT/USDC Jetton verification on `ton` is unchanged and still reads `/jetton/transfers`.
 
 Checkout stays on the hosted pay page. There is no in-bot Gram invoice.
+A payment link can skip the picker with `chain=ton&token=gram` (case-insensitive).
+That pair preselects TON + Gram and shows Connect TON Wallet on first paint.
+`chain=ton_testnet&token=gram` does the same for TON testnet when `/api/config` lists `ton_testnet`.
+Unknown `chain` or `token` values fall back to the default Base + USDC selection.
+These query params are unsigned UI hints: `verifyCheckoutIntent` still hashes the existing payment fields, so a signed URL keeps working after `chain` and `token` are appended.
 
 Prices stay in USD. When the customer selects Gram, the backend locks a USD→GRAM quote
 for the checkout-intent TTL (30 minutes), stores the quote on the payment intent, and
@@ -123,7 +128,7 @@ DOWN (`supabase/rollbacks/20261220120000_add_ton_gram.down.sql`):
 | Wallet env | `WALLET_TON` | `WALLET_TON_TESTNET` (no fallback to mainnet) |
 | RPC env | `RPC_TON` default `https://toncenter.com/api/v3` | `RPC_TON_TESTNET` default `https://testnet.toncenter.com/api/v3` |
 | Toncenter API key | optional `TONCENTER_API_KEY` → `X-API-Key` | optional `TONCENTER_TESTNET_API_KEY` → `X-API-Key` (never reuses the mainnet key) |
-| Checkout visibility | always | only `?test=true` |
+| Checkout visibility | always | `?test=true`, or `chain=ton_testnet` when `/api/config` lists it |
 
 A testnet hash is verified only against the testnet RPC and `WALLET_TON_TESTNET`. The platform continues to refuse testnet chains unless the uid is a reserved test uid (`TESTNET_CRYPTO_CHAINS` must include `ton_testnet` on the platform side).
 
@@ -169,4 +174,7 @@ Toncenter keys are optional. When `TONCENTER_API_KEY` or `TONCENTER_TESTNET_API_
 | USDT/USDC Base, Eth, TON Jetton, Solana regression | existing + server |
 | aUSD `eth_sepolia` regression | existing server |
 | Checkout offers TON → Gram, amount, countdown, address, deep link, QR | web |
+| `/pay?chain=ton&token=gram` preselects TON + Gram and shows Connect TON Wallet | web |
+| Unknown `chain`/`token` query values fall back to Base + USDC | web |
+| Signed checkout HMAC still verifies when `chain` and `token` are present | server |
 | TonConnect native transfer carries comment | web ton helpers |

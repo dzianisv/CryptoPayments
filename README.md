@@ -23,6 +23,7 @@ On-chain verification still requires a Transfer from the contract returned by `G
 
 - **Product + SDK docs:** https://pay.agentlabs.cc/sdk
 - **Hosted checkout:** https://pay.agentlabs.cc/pay
+- **Gram checkout (1 tap):** https://pay.agentlabs.cc/pay?chain=ton&token=gram — optional `chain` and `token` query params are case-insensitive. `chain=ton&token=gram` preselects TON + Gram and shows Connect TON Wallet immediately. Unknown values fall back to the default Base + USDC picker. `chain` and `token` are unsigned UI hints, so they can be appended to a signed checkout URL without changing `sig`.
 - **Machine-readable summary (for agents):** https://pay.agentlabs.cc/llms.txt
 - **Product page:** https://agentlabs.cc/pay/
 

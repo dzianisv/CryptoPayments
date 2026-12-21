@@ -21,6 +21,9 @@ User (browser)  ──>  Next.js SPA (Cloudflare Pages)  ──>  CryptoPayments
 1. **Telegram Mini App**: Bot sends a web_app button with `?plan=starter&uid=123456`. Telegram WebApp JS provides `initData` for auth.
 2. **Direct link**: `https://pay.agentlabs.cc/pay?plan=starter&uid=123456&idtype=tg`
 3. **Checkout session**: `https://pay.agentlabs.cc/checkout/<session_id>` — pre-created via `POST /v1/checkout/sessions`.
+4. **Preselected Gram checkout**: `https://pay.agentlabs.cc/pay?uid=123456&plan=starter&chain=ton&token=gram` (optional `exp` and `sig` still apply). `chain` and `token` are case-insensitive UI hints. Unknown values fall back to Base + USDC. `chain=ton_testnet` is honored when `/api/config` lists that chain.
+
+The signed-checkout HMAC covers the payment fields only (`uid`, `plan` or `amountUsd`, `exp`, and the other keys listed in `verifyCheckoutIntent`). Appending `chain` and `token` to a signed `/pay` URL does not change `sig`.
 
 ## User Flow
 
@@ -38,11 +41,11 @@ User picks a blockchain network:
 | Ethereum Sepolia | Any EVM wallet | `0xaa36a7` | Testnet only |
 | TON Testnet   | TonConnect      | —          | Gram only, `?test=true` |
 
-**Testnet visibility**: Base Sepolia, Ethereum Sepolia, and TON Testnet are hidden by default. Only shown when URL contains `?test=true`. This prevents end users from accidentally selecting a testnet.
+**Testnet visibility**: Base Sepolia, Ethereum Sepolia, and TON Testnet are hidden by default. They are shown when the URL contains `?test=true`, or when `chain` names a testnet that `/api/config` lists (for example `chain=ton_testnet`). This prevents end users from accidentally selecting a testnet.
 
 ### Step 2 — Choose Token
 
-The SPA picker offers USDC (default) and USDT. On TON it also offers Gram. On TON Testnet it offers Gram only. It does not offer aUSD. What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
+The SPA picker offers USDC (default) and USDT. On TON it also offers Gram. On TON Testnet it offers Gram only. It does not offer aUSD. Optional `?chain=` and `?token=` query params preselect a supported pair on load (`chain=ton&token=gram` opens TON + Gram and shows Connect TON Wallet immediately). What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
 
 ### Step 3 — Connect Wallet & Pay
 

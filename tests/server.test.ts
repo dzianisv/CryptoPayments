@@ -504,6 +504,46 @@ describe("Server API", () => {
       expect(mockedVerifyTransfer).not.toHaveBeenCalled();
     });
 
+    it("accepts a signed checkout intent when the payment uses TON", async () => {
+      mockedVerifyTransfer.mockResolvedValueOnce({
+        from: "EQSender",
+        to: "EQTestTonWallet",
+        amountRaw: "10000000",
+        amountUsd: 10,
+        token: "usdc",
+        blockNumber: 12345,
+        txHash: "ton_signed_intent_tx",
+      });
+
+      const checkout = buildSignedCheckoutBody({
+        plan: "starter",
+        uid: "42",
+        idtype: "tg",
+        amountUsd: "10.00",
+        exp: String(Math.floor(Date.now() / 1000) + 600),
+      });
+
+      const res = await app.request("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txHash: "ton_signed_intent_tx",
+          chainId: "ton",
+          token: "usdc",
+          idType: "tg",
+          uid: "42",
+          plan: "starter",
+          amountUsd: checkout.amountUsd,
+          exp: checkout.exp,
+          sig: checkout.sig,
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.payment.status).toBe("verified");
+    });
+
     it("accepts a valid signed checkout intent without exposing an API key", async () => {
       mockedVerifyTransfer.mockResolvedValueOnce({
         from: "0xSender",
