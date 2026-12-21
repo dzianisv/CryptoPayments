@@ -7,9 +7,11 @@ import {
   fetchRecentTonTransactions,
   fetchTonTransaction,
   gramRpcForChain,
+  gramToncenterApiKey,
   gramWalletForChain,
   resolveAddressFriendly,
   tonAddressesEqual,
+  toncenterRequestHeaders,
   type TonV3Transaction,
 } from "./gram.js";
 
@@ -129,7 +131,7 @@ export async function verifyTonNativeTransfer(
   }
 
   const apiBase = gramRpcForChain(config, chainId);
-  const found = await fetchTonTransaction(txHash, apiBase);
+  const found = await fetchTonTransaction(txHash, apiBase, gramToncenterApiKey(config, chainId));
   if (!found) return { ok: false, reason: "not_found" };
   const result = inspectNativeTonTx(found.tx, recipientWallet, found.addressBook);
   if (result.ok) {
@@ -153,7 +155,12 @@ export async function findTonNativeTransferByComment(
     throw new Error(`No wallet configured for chain ${chainId}`);
   }
   const apiBase = gramRpcForChain(config, chainId);
-  const data = await fetchRecentTonTransactions(recipientWallet, apiBase, 30);
+  const data = await fetchRecentTonTransactions(
+    recipientWallet,
+    apiBase,
+    30,
+    gramToncenterApiKey(config, chainId),
+  );
   for (const tx of data.transactions ?? []) {
     const inspected = inspectNativeTonTx(tx, recipientWallet, data.address_book);
     if (inspected.ok && inspected.transfer.comment === comment) {
@@ -264,7 +271,7 @@ export async function verifyTonTransfer(
   const url = `${apiBase}/transactions?hash=${encodeURIComponent(txHash)}&limit=1`;
 
   const resp = await fetch(url, {
-    headers: { Accept: "application/json" },
+    headers: toncenterRequestHeaders(config.toncenterApiKey?.ton),
   });
 
   if (!resp.ok) {
@@ -308,7 +315,7 @@ export async function verifyTonTransfer(
   // We use the /jetton/transfers endpoint for easier parsing
   const jettonUrl = `${apiBase}/jetton/transfers?transaction_hash=${encodeURIComponent(txHash)}&limit=10`;
   const jettonResp = await fetch(jettonUrl, {
-    headers: { Accept: "application/json" },
+    headers: toncenterRequestHeaders(config.toncenterApiKey?.ton),
   });
 
   if (!jettonResp.ok) {

@@ -21,6 +21,13 @@ export interface Config {
     eth_sepolia: string;
     ton_testnet: string;
   };
+  /** Optional Toncenter API keys, sent as `X-API-Key` when set.
+   *  Mainnet and testnet keys stay separate. An empty value leaves
+   *  requests unauthenticated so existing deployments keep working. */
+  toncenterApiKey: {
+    ton: string;
+    ton_testnet: string;
+  };
   prices: {
     /** Primary key: the byok plan id used everywhere else (bot PLANS, SPA ?plan=byok).
      *  Sourced from PRICE_BYOK, falling back to PRICE_STARTER for the old env only;
@@ -89,6 +96,10 @@ export function loadConfig(): Config {
       base_sepolia: env("RPC_BASE_SEPOLIA", "https://sepolia.base.org"),
       eth_sepolia: env("RPC_ETH_SEPOLIA", "https://rpc.sepolia.org"),
       ton_testnet: env("RPC_TON_TESTNET", "https://testnet.toncenter.com/api/v3"),
+    },
+    toncenterApiKey: {
+      ton: env("TONCENTER_API_KEY"),
+      ton_testnet: env("TONCENTER_TESTNET_API_KEY"),
     },
     prices: {
       // byok first: PRICE_BYOK=5 in the new deployment; PRICE_STARTER is only

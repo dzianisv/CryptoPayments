@@ -566,8 +566,13 @@ export function createApp(injectedDb?: DB) {
     if (!quote || quote.token !== "gram" || quote.chain_id !== body.chainId) {
       return c.json({ error: "Gram quote not found" }, 400);
     }
-    if (quote.status === "succeeded") {
-      return c.json({ error: "Transaction already submitted", payment: await getPaymentById(appDb, quote.stripe_id) }, 409);
+    // Terminal quotes must not be reused: a later txHash would otherwise
+    // re-hit Toncenter and could overwrite a failed or confirmed payment.
+    if (quote.status === "succeeded" || quote.status === "failed" || quote.status === "canceled") {
+      return c.json({
+        error: quote.status === "succeeded" ? "Transaction already submitted" : "Quote is no longer pending",
+        payment: await getPaymentById(appDb, quote.stripe_id),
+      }, 409);
     }
 
     const quotedNanograms = quote.quote_nanograms;
