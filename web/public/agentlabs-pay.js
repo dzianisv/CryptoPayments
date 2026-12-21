@@ -34,6 +34,8 @@
     if (opts.topup) params.set("topup", String(opts.topup));
     if (opts.amountUsd) params.set("amountUsd", String(opts.amountUsd));
     if (opts.callback) params.set("callback", String(opts.callback));
+    if (opts.chain) params.set("chain", String(opts.chain));
+    if (opts.token) params.set("token", String(opts.token));
     if (opts.exp) params.set("exp", String(opts.exp));
     if (opts.sig) params.set("sig", String(opts.sig));
     var qs = params.toString();

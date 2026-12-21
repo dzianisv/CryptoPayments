@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHmac } from "node:crypto";
 import type { DB } from "../src/db.js";
 
 process.env.DATABASE_URL = "postgresql://test:test@localhost:5432/test";
@@ -82,6 +83,39 @@ describe("Gram API", () => {
     expect(body.chains).toContain("ton_testnet");
     expect(body.tokens.ton.gram).toBe("");
     expect(body.wallets.ton).toBe("EQMainnetGramWallet");
+  });
+
+  it("accepts a signed checkout intent for a TON Gram quote", async () => {
+    const params = {
+      plan: "byok",
+      uid: "42",
+      idtype: "tg",
+      exp: String(Math.floor(Date.now() / 1000) + 600),
+    };
+    const canonical = Object.entries(params)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n");
+    const sig = createHmac("sha256", "test-callback-secret").update(canonical).digest("hex");
+
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        exp: params.exp,
+        sig,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const quote = await res.json();
+    expect(quote.chainId).toBe("ton");
+    expect(quote.token).toBe("gram");
   });
 
   it("locks a 30-minute quote with rate, source, and nanograms", async () => {

@@ -10,6 +10,7 @@ import {
   CHAINS,
   tokensForChain,
 } from "@/lib/config";
+import { resolvePayQuerySelection } from "@/lib/pay-selection";
 import { ChainSelector } from "@/components/chain-selector";
 import { TokenSelector } from "@/components/token-selector";
 import { AmountDisplay } from "@/components/amount-display";
@@ -125,9 +126,20 @@ export default function PayPage() {
     setIntentSig(pSig);
     setUserName(pName || (pIdType === "tg" ? `User ${pUid}` : pUid));
 
-    // Fetch config
+    // Fetch config, then apply optional chain/token query hints against it.
     fetchConfig()
-      .then(setConfig)
+      .then((cfg) => {
+        setConfig(cfg);
+        const selection = resolvePayQuerySelection({
+          chainParam: params.get("chain"),
+          tokenParam: params.get("token"),
+          showTestnets: params.get("test") === "true",
+          enabledChains: cfg.chains,
+        });
+        setSelectedChain(selection.chain);
+        setSelectedToken(selection.token);
+        setShowTestnets(selection.showTestnets);
+      })
       .catch(() => setStatus({ type: "error", message: "Failed to load payment configuration" }))
       .finally(() => setLoading(false));
   }, []);

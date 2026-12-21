@@ -120,6 +120,9 @@ export function createApp(injectedDb?: DB) {
     if (!config.checkoutSecret || !input.exp || !input.sig) return false;
     const exp = Number(input.exp);
     if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+    // HMAC covers the signed payment fields only. Optional /pay UI hints such as
+    // `chain` and `token` are not part of the canonical string, so appending
+    // them to a signed checkout URL does not invalidate `sig`.
     const params = new URLSearchParams();
     if (input.plan) params.set("plan", input.plan);
     if (input.topup) params.set("topup", input.topup);

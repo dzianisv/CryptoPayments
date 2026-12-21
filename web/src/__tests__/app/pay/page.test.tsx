@@ -36,7 +36,7 @@ vi.mock("@tonconnect/ui-react", () => ({
   TonConnectUIProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-import { fetchConfig } from "@/lib/api";
+import { fetchConfig, fetchGramQuote } from "@/lib/api";
 import PayPage from "@/app/pay/page";
 
 const mockConfig = {
@@ -78,6 +78,21 @@ describe("PayPage", () => {
     // Default: user identified via URL params
     setUrlParams({ uid: "12345", plan: "starter", idtype: "tg" });
     vi.mocked(fetchConfig).mockResolvedValue(mockConfig as any);
+    vi.mocked(fetchGramQuote).mockResolvedValue({
+      quoteId: "pi_gram_quote",
+      chainId: "ton",
+      token: "gram",
+      amountUsd: 5,
+      gramUsdRate: 0.75,
+      rateSource: "coingecko:the-open-network",
+      nanograms: "6666666667",
+      gramAmount: "6.666666667",
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      expiresInSeconds: 1800,
+      wallet: "TONWallet456",
+      comment: "pi_gram_quote",
+      decimals: 9,
+    });
     // Ensure Telegram is undefined
     (window as any).Telegram = undefined;
   });
@@ -199,6 +214,55 @@ describe("PayPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Powered by OpenClaw")).toBeInTheDocument();
     });
+  });
+
+  it("preselects TON and Gram from chain=ton&token=gram and shows Connect TON Wallet", async () => {
+    setUrlParams({
+      uid: "12345",
+      plan: "starter",
+      idtype: "tg",
+      chain: "ton",
+      token: "gram",
+      exp: "1999999999",
+      sig: "abc123",
+    });
+    render(<PayPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Gram on TON")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Gram")).toBeInTheDocument();
+    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
+    expect(screen.getByText("TON").closest("button")!.className).toContain("border-accent");
+    expect(screen.getByText("Gram").closest("button")!.className).toContain("border-accent");
+  });
+
+  it("matches chain and token query params case-insensitively", async () => {
+    setUrlParams({ uid: "12345", plan: "starter", idtype: "tg", chain: "TON", token: "GRAM" });
+    render(<PayPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Gram on TON")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
+  });
+
+  it("falls back to Base USDC when chain and token query params are unknown", async () => {
+    setUrlParams({ uid: "12345", plan: "starter", idtype: "tg", chain: "dogecoin", token: "btc" });
+    render(<PayPage />);
+    await waitFor(() => {
+      expect(screen.getByText("USDC on Base")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Gram")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
+  });
+
+  it("preselects TON Testnet Gram when chain=ton_testnet is listed in config", async () => {
+    setUrlParams({ uid: "12345", plan: "starter", idtype: "tg", chain: "ton_testnet", token: "gram" });
+    render(<PayPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Gram on TON Testnet")).toBeInTheDocument();
+    });
+    expect(screen.getByText("TON Testnet")).toBeInTheDocument();
+    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
   });
 
   it("parses Telegram start_param for plan and uid", async () => {

@@ -48,7 +48,8 @@ Endpoints:
 - POST /api/payment — submit { txHash, chainId, token, idType ("tg" | "email"), uid, plan?, amountUsd?, callbackUrl?, exp?, sig?, quoteId? } for on-chain verification. quoteId is required when token is gram.
 
 Hosted checkout link format: https://pay.agentlabs.cc/pay?uid=<user id>&plan=<plan id>&exp=<unix expiry>&sig=<hmac>
-- `sig` is HMAC-SHA256 (hex) over the canonical string of sorted `key=value` lines (keys: plan or topup when present, uid, idtype=tg, amountUsd when present, exp, callback when present, tenantType/tenant, vmp, hostType, deploymentType when present), keyed by the merchant checkout secret. Reference implementation: `verifyCheckoutIntent` in the open-source backend (src/server.ts).
+- Optional `chain` and `token` query params preselect the picker (`chain=ton&token=gram` opens TON + Gram). Values are case-insensitive. Unknown values fall back to Base + USDC. `chain=ton_testnet` is honored when GET /api/config lists that chain.
+- `sig` is HMAC-SHA256 (hex) over the canonical string of sorted `key=value` lines (keys: plan or topup when present, uid, idtype=tg, amountUsd when present, exp, callback when present, tenantType/tenant, vmp, hostType, deploymentType when present), keyed by the merchant checkout secret. `chain` and `token` are not part of that canonical string. Reference implementation: `verifyCheckoutIntent` in the open-source backend (src/server.ts).
 - On verified payment, the merchant `callback_url` receives an HMAC-signed POST (header `X-Signature`, HMAC-SHA256 with the callback secret).
 
 Embed snippet (browser): <script src="https://pay.agentlabs.cc/agentlabs-pay.js"></script>, then AgentLabsPay.checkout({ url }) opens the hosted checkout. The checkout secret must never appear in browser code.
