@@ -48,6 +48,20 @@ export function gramRpcForChain(config: Config, chainId: "ton" | "ton_testnet"):
   return (chainId === "ton_testnet" ? config.rpc.ton_testnet : config.rpc.ton).replace(/\/+$/, "");
 }
 
+/** Per-network Toncenter key. Testnet never reuses the mainnet key. */
+export function gramToncenterApiKey(config: Config, chainId: "ton" | "ton_testnet"): string {
+  const keys = config.toncenterApiKey;
+  if (!keys) return "";
+  return chainId === "ton_testnet" ? keys.ton_testnet : keys.ton;
+}
+
+/** Toncenter request headers. `X-API-Key` is omitted when the key is unset. */
+export function toncenterRequestHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (apiKey) headers["X-API-Key"] = apiKey;
+  return headers;
+}
+
 /** Compare TON addresses across raw (`0:hex`), bounceable, and non-bounceable forms. */
 export function tonAddressesEqual(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
@@ -129,8 +143,8 @@ export function messageHashFromBoc(boc: string): string | null {
   }
 }
 
-async function tonGet(url: string): Promise<TonV3TransactionsResponse> {
-  const resp = await fetch(url, { headers: { Accept: "application/json" } });
+async function tonGet(url: string, apiKey?: string): Promise<TonV3TransactionsResponse> {
+  const resp = await fetch(url, { headers: toncenterRequestHeaders(apiKey) });
   if (!resp.ok) {
     throw new Error(`TON API error: ${resp.status} ${resp.statusText}`);
   }
@@ -144,9 +158,11 @@ async function tonGet(url: string): Promise<TonV3TransactionsResponse> {
 export async function fetchTonTransaction(
   txHashOrBoc: string,
   apiBase: string,
+  apiKey?: string,
 ): Promise<{ tx: TonV3Transaction; addressBook?: TonV3TransactionsResponse["address_book"] } | null> {
   const byHash = await tonGet(
     `${apiBase}/transactions?hash=${encodeURIComponent(txHashOrBoc)}&limit=1`,
+    apiKey,
   );
   if (byHash.transactions && byHash.transactions.length > 0) {
     return { tx: byHash.transactions[0], addressBook: byHash.address_book };
@@ -157,6 +173,7 @@ export async function fetchTonTransaction(
 
   const byMsg = await tonGet(
     `${apiBase}/transactionsByMessage?msg_hash=${encodeURIComponent(msgHash)}&limit=5&direction=in`,
+    apiKey,
   );
   if (byMsg.transactions && byMsg.transactions.length > 0) {
     return { tx: byMsg.transactions[0], addressBook: byMsg.address_book };
@@ -168,9 +185,11 @@ export async function fetchRecentTonTransactions(
   account: string,
   apiBase: string,
   limit = 20,
+  apiKey?: string,
 ): Promise<TonV3TransactionsResponse> {
   return tonGet(
     `${apiBase}/transactions?account=${encodeURIComponent(account)}&limit=${limit}&sort=desc`,
+    apiKey,
   );
 }
 

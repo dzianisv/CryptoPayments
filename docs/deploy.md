@@ -74,3 +74,11 @@ that update does not migrate the live database.
 Gram testnet (`chainId: ton_testnet`) needs `WALLET_TON_TESTNET` and
 optionally `RPC_TON_TESTNET` (default `https://testnet.toncenter.com/api/v3`).
 It must not reuse `WALLET_TON`. Design: `docs/design-gram.md`.
+
+Toncenter API keys are optional. Set `TONCENTER_API_KEY` for mainnet
+(`RPC_TON`) and `TONCENTER_TESTNET_API_KEY` for testnet (`RPC_TON_TESTNET`).
+When set, the API sends the matching key as the `X-API-Key` header. When
+unset, requests stay on the public Toncenter endpoints. The keys stay
+separate: testnet does not fall back to `TONCENTER_API_KEY`. These env vars
+are listed in `.env.example`. Adding them to the live `crypto-payments-secret`
+and Deployment is an operator step and is not done by this repo's workflows.

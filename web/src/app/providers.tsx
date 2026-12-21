@@ -2,11 +2,21 @@
 
 import { TonConnectUIProvider } from "@tonconnect/ui-react";
 
-const MANIFEST_URL = "https://pay.oclawbox.com/tonconnect-manifest.json";
+/** Production pay host. Used when the page origin is not available (SSR). */
+export const TONCONNECT_FALLBACK_ORIGIN = "https://pay.agentlabs.cc";
+
+/** TonConnect manifest URL for the current origin, falling back to production. */
+export function tonConnectManifestUrl(origin?: string): string {
+  const base = (
+    origin ??
+    (typeof window !== "undefined" ? window.location.origin : TONCONNECT_FALLBACK_ORIGIN)
+  ).replace(/\/+$/, "");
+  return `${base}/tonconnect-manifest.json`;
+}
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <TonConnectUIProvider manifestUrl={MANIFEST_URL}>
+    <TonConnectUIProvider manifestUrl={tonConnectManifestUrl()}>
       {children}
     </TonConnectUIProvider>
   );

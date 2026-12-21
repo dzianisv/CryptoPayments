@@ -33,17 +33,21 @@ sequenceDiagram
   Pay-->>User: Show Gram amount, countdown, address, QR, ton:// link
   User->>Pay: TonConnect native transfer (comment = quoteId)
   Pay->>API: POST /api/payment token=gram quoteId txHash
-  API->>TON: GET /transactions (not /jetton/transfers)
-  TON-->>API: masterchain-final tx
-  alt bounced / wrong recipient / unconfirmed / bad comment
-    API-->>Pay: 400, not credited
-  else under / over / expired quote
-    API->>API: HOLD_AND_PAGE, status failed, hold metadata
-    API-->>Pay: 400 Payment held for review
-  else amount within 1% and quote live
-    API->>API: Record payment, amountUsd = locked quote
-    API->>Plat: payment.verified chain=ton token=gram amountUsd
-    API-->>Pay: verified
+  alt quote already failed / succeeded / canceled
+    API-->>Pay: 409, Toncenter not called
+  else pending quote
+    API->>TON: GET /transactions (not /jetton/transfers)
+    TON-->>API: masterchain-final tx
+    alt bounced / wrong recipient / unconfirmed / bad comment
+      API-->>Pay: 400, not credited
+    else under / over / expired quote
+      API->>API: HOLD_AND_PAGE, status failed, hold metadata
+      API-->>Pay: 400 Payment held for review
+    else amount within 1% and quote live
+      API->>API: Record payment, amountUsd = locked quote
+      API->>Plat: payment.verified chain=ton token=gram amountUsd
+      API-->>Pay: verified
+    end
   end
 ```
 
@@ -55,6 +59,7 @@ Error paths that never credit:
 - Comment present and not equal to the quote id → `400`.
 - Underpayment, overpayment (outside 1%), or payment after quote expiry → hold-and-page (`HOLD_AND_PAGE` log, `metadata.hold=true`, status `failed`, no `payment.verified`).
 - Replayed `tx_hash` on the same `chain_id` → `409` (`UNIQUE(tx_hash, chain_id)`).
+- New `txHash` on a quote whose payment is already terminal (`failed`, `succeeded` / confirmed, or `canceled`) → `409` before any Toncenter call. Pending statuses (`requires_payment_method`, `processing`) still accept a first submission.
 
 ## Rate source and resilience
 
@@ -117,9 +122,12 @@ DOWN (`supabase/rollbacks/20261220120000_add_ton_gram.down.sql`):
 | `token` | `gram` | `gram` |
 | Wallet env | `WALLET_TON` | `WALLET_TON_TESTNET` (no fallback to mainnet) |
 | RPC env | `RPC_TON` default `https://toncenter.com/api/v3` | `RPC_TON_TESTNET` default `https://testnet.toncenter.com/api/v3` |
+| Toncenter API key | optional `TONCENTER_API_KEY` → `X-API-Key` | optional `TONCENTER_TESTNET_API_KEY` → `X-API-Key` (never reuses the mainnet key) |
 | Checkout visibility | always | only `?test=true` |
 
 A testnet hash is verified only against the testnet RPC and `WALLET_TON_TESTNET`. The platform continues to refuse testnet chains unless the uid is a reserved test uid (`TESTNET_CRYPTO_CHAINS` must include `ton_testnet` on the platform side).
+
+Toncenter keys are optional. When `TONCENTER_API_KEY` or `TONCENTER_TESTNET_API_KEY` is set, native Gram and TON Jetton lookups send that value as the `X-API-Key` header on the matching network. When unset, requests stay unauthenticated so existing deployments keep working. The two keys stay separate: a missing testnet key does not fall back to the mainnet key.
 
 ## Must-block
 
@@ -131,6 +139,7 @@ A testnet hash is verified only against the testnet RPC and `WALLET_TON_TESTNET`
 - Overpaid amount outside 1% (hold)
 - Expired quote (hold)
 - Replayed `tx_hash`
+- New `txHash` on a failed or confirmed quote (409, no Toncenter call)
 - Testnet tx cannot verify as mainnet (separate RPC + wallet + `chain_id`)
 
 ## Must-still-work
@@ -152,6 +161,8 @@ A testnet hash is verified only against the testnet RPC and `WALLET_TON_TESTNET`
 | Happy path credits locked `amountUsd` | server |
 | Underpay / overpay / expired → hold, not credited | server |
 | Replay → 409 | server |
+| New `txHash` on failed or confirmed quote → 409, Toncenter not called | server |
+| `X-API-Key` sent when the matching Toncenter key is set; omitted when unset | verify |
 | Bounce / wrong recipient / unconfirmed | verify + server |
 | `gram` on non-TON → 400 | server |
 | Testnet RPC isolation | verify |

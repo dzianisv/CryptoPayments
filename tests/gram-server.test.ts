@@ -278,6 +278,96 @@ describe("Gram API", () => {
     expect(body.hold).toBe(true);
   });
 
+  it("rejects a new txHash on a failed quote without calling Toncenter", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "bounced" });
+    const first = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-bounce-then-reuse",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(first.status).toBe(400);
+    mockedNative.mockClear();
+
+    const second = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-retry-after-fail",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(second.status).toBe(409);
+    const body = await second.json();
+    expect(body.error).toMatch(/no longer pending/i);
+    expect(mockedNative).not.toHaveBeenCalled();
+  });
+
+  it("rejects a new txHash on a confirmed quote without calling Toncenter", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-confirmed",
+        comment: quote.comment,
+      },
+    });
+    const first = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-confirmed",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(first.status).toBe(200);
+    mockedNative.mockClear();
+
+    const second = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-retry-after-confirm",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(second.status).toBe(409);
+    expect(mockedNative).not.toHaveBeenCalled();
+  });
+
   it("rejects a replayed tx hash", async () => {
     const quote = await createQuote(app);
     mockedNative.mockResolvedValue({

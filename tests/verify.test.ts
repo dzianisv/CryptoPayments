@@ -465,6 +465,10 @@ function makeConfig(wallets?: Partial<Record<string, string>>) {
       eth_sepolia: "https://rpc.sepolia.org",
       ton_testnet: "https://testnet.toncenter.com/api/v3",
     },
+    toncenterApiKey: {
+      ton: "",
+      ton_testnet: "",
+    },
     prices: { byok: 5, starter: 5, pro: 25, max: 100 },
     telegramBotToken: "",
     apiKey: "",

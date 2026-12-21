@@ -1,11 +1,11 @@
 # Payment UX Flow
 
-Crypto payment page for OpenClaw subscriptions. Standalone Next.js SPA hosted on Azure Static Web Apps at `pay.oclawbox.com`, separate from the Supabase Edge Function API.
+Crypto payment page for OpenClaw subscriptions. Standalone Next.js SPA hosted on Cloudflare Pages at `pay.agentlabs.cc`, separate from the CryptoPayments API.
 
 ## Architecture
 
 ```
-User (browser)  ──>  Next.js SPA (Azure SWA)  ──>  Edge Function API (Supabase)
+User (browser)  ──>  Next.js SPA (Cloudflare Pages)  ──>  CryptoPayments API
                           │                                    │
                      wallet SDKs                          on-chain verify
                    (ethers, phantom,                       + webhook to
@@ -13,15 +13,14 @@ User (browser)  ──>  Next.js SPA (Azure SWA)  ──>  Edge Function API (Su
 ```
 
 - **SPA** (`/web`): Next.js static export app. Handles UI, wallet connection, tx signing.
-- **API** (Supabase Edge Function): `/api/config` for chain/token/wallet data, `POST /api/payment` for tx verification.
-- **No HTML from Edge Functions** — Supabase rewrites `text/html` to `text/plain`.
-- **Hosting**: Azure Static Web Apps, custom domain `pay.oclawbox.com`, TLS via Azure.
+- **API**: `/api/config` for chain/token/wallet data, `POST /api/payment` for tx verification.
+- **Hosting**: Cloudflare Pages, custom domain `pay.agentlabs.cc`. TonConnect loads `/tonconnect-manifest.json` from the current origin (production fallback `https://pay.agentlabs.cc/tonconnect-manifest.json`).
 
 ## Entry Points
 
 1. **Telegram Mini App**: Bot sends a web_app button with `?plan=starter&uid=123456`. Telegram WebApp JS provides `initData` for auth.
-2. **Direct link**: `https://pay.oclawbox.com/pay?plan=starter&uid=123456&idtype=tg`
-3. **Checkout session**: `https://pay.oclawbox.com/checkout/<session_id>` — pre-created via `POST /v1/checkout/sessions`.
+2. **Direct link**: `https://pay.agentlabs.cc/pay?plan=starter&uid=123456&idtype=tg`
+3. **Checkout session**: `https://pay.agentlabs.cc/checkout/<session_id>` — pre-created via `POST /v1/checkout/sessions`.
 
 ## User Flow
 

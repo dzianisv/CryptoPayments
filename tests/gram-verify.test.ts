@@ -56,6 +56,10 @@ function makeConfig(): Config {
       eth_sepolia: "https://rpc.sepolia.org",
       ton_testnet: "https://testnet.toncenter.com/api/v3",
     },
+    toncenterApiKey: {
+      ton: "",
+      ton_testnet: "",
+    },
     prices: { byok: 5, starter: 5, pro: 25, max: 100 },
     telegramBotToken: "",
     apiKey: "",
@@ -95,6 +99,61 @@ describe("verifyTonNativeTransfer", () => {
     const url = String(vi.mocked(fetch).mock.calls[0][0]);
     expect(url).toContain("toncenter.com/api/v3/transactions");
     expect(url).not.toContain("/jetton/transfers");
+    const headers = vi.mocked(fetch).mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers["X-API-Key"]).toBeUndefined();
+  });
+
+  it("sends X-API-Key on mainnet Toncenter requests when TONCENTER_API_KEY is set", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ transactions: [nativeTx()] }), { status: 200 }),
+    );
+    const { verifyTonNativeTransfer } = await import("../src/verify.js");
+    const config = makeConfig();
+    config.toncenterApiKey.ton = "mainnet-toncenter-key";
+    const result = await verifyTonNativeTransfer("gram-tx-hash", "ton", config);
+    expect(result.ok).toBe(true);
+    const headers = vi.mocked(fetch).mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers["X-API-Key"]).toBe("mainnet-toncenter-key");
+  });
+
+  it("sends the testnet Toncenter key on ton_testnet and does not reuse the mainnet key", async () => {
+    const dest = Address.parse(TESTNET_WALLET).toRawString();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          transactions: [
+            nativeTx({
+              account: dest,
+              in_msg: { ...nativeTx().in_msg, destination: dest },
+            }),
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const { verifyTonNativeTransfer } = await import("../src/verify.js");
+    const config = makeConfig();
+    config.toncenterApiKey.ton = "mainnet-toncenter-key";
+    config.toncenterApiKey.ton_testnet = "testnet-toncenter-key";
+    const result = await verifyTonNativeTransfer("testnet-hash", "ton_testnet", config);
+    expect(result.ok).toBe(true);
+    const headers = vi.mocked(fetch).mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers["X-API-Key"]).toBe("testnet-toncenter-key");
+  });
+
+  it("omits X-API-Key on testnet when TONCENTER_TESTNET_API_KEY is unset", async () => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      new Response(JSON.stringify({ transactions: [] }), { status: 200 }),
+    );
+    const { verifyTonNativeTransfer } = await import("../src/verify.js");
+    const config = makeConfig();
+    config.toncenterApiKey.ton = "mainnet-toncenter-key";
+    const result = await verifyTonNativeTransfer("testnet-hash", "ton_testnet", config);
+    expect(result.ok).toBe(false);
+    for (const call of vi.mocked(fetch).mock.calls) {
+      const headers = call[1]?.headers as Record<string, string>;
+      expect(headers["X-API-Key"]).toBeUndefined();
+    }
   });
 
   it("rejects a transfer to the wrong recipient", async () => {
@@ -205,5 +264,41 @@ describe("existing TON jetton path still uses /jetton/transfers", () => {
     expect(result).not.toBeNull();
     expect(result!.token).toBe("usdt");
     expect(String(mockFetch.mock.calls[1][0])).toContain("/jetton/transfers");
+    const headers = mockFetch.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers["X-API-Key"]).toBeUndefined();
+  });
+
+  it("sends X-API-Key on jetton Toncenter requests when the mainnet key is set", async () => {
+    const mockFetch = vi.mocked(fetch);
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ transactions: [{ hash: "tonhash", lt: "1", account: "x" }] }), { status: 200 }),
+    );
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          jetton_transfers: [
+            {
+              query_id: "1",
+              source: "EQSender",
+              destination: MAINNET_WALLET,
+              amount: "5000000",
+              jetton_master: USDT_MASTER,
+              transaction_hash: "tonhash",
+              transaction_lt: "1",
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const { verifyTonTransfer } = await import("../src/verify.js");
+    const config = makeConfig();
+    config.toncenterApiKey.ton = "mainnet-toncenter-key";
+    const result = await verifyTonTransfer("tonhash", config);
+    expect(result).not.toBeNull();
+    for (const call of mockFetch.mock.calls) {
+      const headers = call[1]?.headers as Record<string, string>;
+      expect(headers["X-API-Key"]).toBe("mainnet-toncenter-key");
+    }
   });
 });
