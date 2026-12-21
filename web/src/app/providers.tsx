@@ -16,7 +16,10 @@ export function tonConnectManifestUrl(origin?: string): string {
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <TonConnectUIProvider manifestUrl={tonConnectManifestUrl()}>
+    <TonConnectUIProvider
+      manifestUrl={tonConnectManifestUrl()}
+      actionsConfiguration={{ returnStrategy: "back" }}
+    >
       {children}
     </TonConnectUIProvider>
   );

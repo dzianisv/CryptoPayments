@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { fetchConfig, fetchGramQuote, locateGramTransfer, submitPayment } from "@/lib/api";
 import {
   type AppConfig,
@@ -32,9 +32,15 @@ declare global {
           start_param?: string;
         };
         themeParams?: Record<string, string>;
+        onEvent?: (event: string, handler: () => void) => void;
+        offEvent?: (event: string, handler: () => void) => void;
       };
     };
   }
+}
+
+function isTelegramMiniApp(): boolean {
+  return typeof window !== "undefined" && Boolean(window.Telegram?.WebApp?.initData);
 }
 
 export default function PayPage() {
@@ -70,6 +76,25 @@ export default function PayPage() {
   const [verified, setVerified] = useState(false);
   const [gramQuote, setGramQuote] = useState<GramQuote | null>(null);
   const [locating, setLocating] = useState(false);
+  const [quoteExpired, setQuoteExpired] = useState(false);
+  const [manualPayOpen, setManualPayOpen] = useState(false);
+  const [paymentInitiated, setPaymentInitiated] = useState(false);
+  const locateStateRef = useRef({
+    selectedToken,
+    gramQuote,
+    verified,
+    submitting,
+    locating,
+    paymentInitiated,
+  });
+  locateStateRef.current = {
+    selectedToken,
+    gramQuote,
+    verified,
+    submitting,
+    locating,
+    paymentInitiated,
+  };
 
   // Parse URL params and Telegram data on mount
   useEffect(() => {
@@ -203,6 +228,24 @@ export default function PayPage() {
     };
   }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, initData, intentExp, intentSig]);
 
+  useEffect(() => {
+    if (!gramQuote?.expiresAt) {
+      setQuoteExpired(false);
+      return;
+    }
+    const tick = () => {
+      setQuoteExpired(Date.parse(gramQuote.expiresAt) <= Date.now());
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [gramQuote?.expiresAt]);
+
+  useEffect(() => {
+    setManualPayOpen(false);
+    setPaymentInitiated(false);
+  }, [selectedChain, selectedToken]);
+
   // Handle wallet transaction completion
   const handleTxSent = useCallback(
     async (hash: string) => {
@@ -212,6 +255,63 @@ export default function PayPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, amountUsd, intentExp, intentSig, gramQuote],
   );
+
+  const locateAndSubmitGram = useCallback(async () => {
+    const quote = gramQuote;
+    if (!quote) return;
+    setLocating(true);
+    try {
+      const found = await locateGramTransfer({
+        quoteId: quote.quoteId,
+        chainId: selectedChain,
+        idType,
+        uid,
+        plan: topup ? undefined : plan,
+        topup: topup || undefined,
+        amountUsd: amountUsd || undefined,
+        callbackUrl: callbackUrl || undefined,
+        initData: initData || undefined,
+        exp: intentExp || undefined,
+        sig: intentSig || undefined,
+      });
+      await doSubmit(found.txHash);
+    } catch (err) {
+      setStatus({
+        type: "error",
+        message: err instanceof Error ? err.message : "Transfer not found yet",
+      });
+    } finally {
+      setLocating(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, initData, intentExp, intentSig]);
+
+  // Returning to the Mini App after Telegram Money / a TON wallet should
+  // look up the transfer, but only after the customer started paying.
+  useEffect(() => {
+    const webApp = window.Telegram?.WebApp;
+    if (!webApp?.onEvent) return;
+
+    const handler = () => {
+      const state = locateStateRef.current;
+      if (!state.paymentInitiated) return;
+      if (
+        state.selectedToken !== "gram" ||
+        !state.gramQuote ||
+        state.verified ||
+        state.submitting ||
+        state.locating
+      ) {
+        return;
+      }
+      void locateAndSubmitGram();
+    };
+
+    webApp.onEvent("activated", handler);
+    return () => {
+      webApp.offEvent?.("activated", handler);
+    };
+  }, [locateAndSubmitGram]);
 
   // Submit payment for verification
   async function doSubmit(hash: string) {
@@ -272,6 +372,10 @@ export default function PayPage() {
       setSubmitting(false);
     }
   }
+
+  const inTelegramMiniApp = isTelegramMiniApp();
+  const gramPayDisabled =
+    verified || submitting || (selectedToken === "gram" && (!gramQuote || quoteExpired));
 
   if (loading) {
     return (
@@ -377,47 +481,40 @@ export default function PayPage() {
               walletAddress={selectedToken === "gram" ? (gramQuote?.wallet || walletAddress) : walletAddress}
               amount={price}
               onTxSent={handleTxSent}
-              disabled={verified || submitting || (selectedToken === "gram" && !gramQuote)}
+              disabled={gramPayDisabled}
               onStatus={(type, msg) => setStatus({ type, message: msg })}
               gramNanograms={gramQuote?.nanograms}
               gramComment={gramQuote?.comment}
               gramAmount={gramQuote?.gramAmount}
+              onPaymentInitiated={() => setPaymentInitiated(true)}
             />
             {selectedToken === "gram" && gramQuote && (
-              <GramFallback
-                walletAddress={gramQuote.wallet}
-                nanograms={gramQuote.nanograms}
-                comment={gramQuote.comment}
-                gramAmount={gramQuote.gramAmount}
-                disabled={verified || submitting}
-                locating={locating}
-                onPaid={async () => {
-                  setLocating(true);
-                  try {
-                    const found = await locateGramTransfer({
-                      quoteId: gramQuote.quoteId,
-                      chainId: selectedChain,
-                      idType,
-                      uid,
-                      plan: topup ? undefined : plan,
-                      topup: topup || undefined,
-                      amountUsd: amountUsd || undefined,
-                      callbackUrl: callbackUrl || undefined,
-                      initData: initData || undefined,
-                      exp: intentExp || undefined,
-                      sig: intentSig || undefined,
-                    });
-                    await doSubmit(found.txHash);
-                  } catch (err) {
-                    setStatus({
-                      type: "error",
-                      message: err instanceof Error ? err.message : "Transfer not found yet",
-                    });
-                  } finally {
-                    setLocating(false);
-                  }
-                }}
-              />
+              <>
+                {inTelegramMiniApp && (
+                  <button
+                    type="button"
+                    aria-expanded={manualPayOpen}
+                    onClick={() => setManualPayOpen((open) => !open)}
+                    className="mt-3 w-full text-center text-xs text-muted underline hover:text-foreground"
+                  >
+                    Pay manually
+                  </button>
+                )}
+                {(!inTelegramMiniApp || manualPayOpen) && (
+                  <GramFallback
+                    walletAddress={gramQuote.wallet}
+                    nanograms={gramQuote.nanograms}
+                    comment={gramQuote.comment}
+                    gramAmount={gramQuote.gramAmount}
+                    disabled={verified || submitting}
+                    locating={locating}
+                    onInitiate={() => setPaymentInitiated(true)}
+                    onPaid={() => {
+                      void locateAndSubmitGram();
+                    }}
+                  />
+                )}
+              </>
             )}
           </div>
         </section>

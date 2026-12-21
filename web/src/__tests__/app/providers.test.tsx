@@ -6,12 +6,18 @@ import { resolve } from "node:path";
 vi.mock("@tonconnect/ui-react", () => ({
   TonConnectUIProvider: ({
     manifestUrl,
+    actionsConfiguration,
     children,
   }: {
     manifestUrl: string;
+    actionsConfiguration?: { returnStrategy?: string };
     children: React.ReactNode;
   }) => (
-    <div data-testid="tonconnect" data-manifest={manifestUrl}>
+    <div
+      data-testid="tonconnect"
+      data-manifest={manifestUrl}
+      data-return-strategy={actionsConfiguration?.returnStrategy ?? ""}
+    >
       {children}
     </div>
   ),
@@ -63,5 +69,14 @@ describe("TonConnect manifest URL", () => {
       "data-manifest",
       `${window.location.origin}/tonconnect-manifest.json`,
     );
+  });
+
+  it("wires returnStrategy back on TonConnectUIProvider", () => {
+    render(
+      <Providers>
+        <span>child</span>
+      </Providers>,
+    );
+    expect(screen.getByTestId("tonconnect")).toHaveAttribute("data-return-strategy", "back");
   });
 });

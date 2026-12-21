@@ -1,4 +1,4 @@
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WalletConnect } from "@/components/wallet-connect";
@@ -23,24 +23,55 @@ vi.mock("@/lib/wallets/solana", () => ({
   sendSolanaTransfer: vi.fn(),
 }));
 
-vi.mock("@/lib/wallets/ton", () => ({
-  isTonAvailable: vi.fn(() => true),
-  buildTonTransferMessage: vi.fn(() => ({
-    validUntil: 1234567890,
-    messages: [{ address: "EQ...", amount: "50000000", payload: "base64boc" }],
-  })),
-}));
+vi.mock("@/lib/wallets/ton", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/wallets/ton")>();
+  return {
+    ...actual,
+    isTonAvailable: vi.fn(() => true),
+    buildTonTransferMessage: vi.fn(() => ({
+      validUntil: 1234567890,
+      messages: [{ address: "EQ...", amount: "50000000", payload: "base64boc" }],
+    })),
+    buildGramTransferMessage: vi.fn(actual.buildGramTransferMessage),
+  };
+});
 
 // Mock TonConnect hooks
 const mockOpenModal = vi.fn();
+const mockOpenSingleWalletModal = vi.fn();
 const mockSendTransaction = vi.fn();
+const modalStateListeners: Array<(state: { status: string; closeReason: string | null }) => void> = [];
+const singleModalStateListeners: Array<(state: { status: string; closeReason: string | null }) => void> = [];
 let mockTonAddress = "";
+let mockHasSingleWalletModal = true;
 
 vi.mock("@tonconnect/ui-react", () => ({
-  useTonConnectUI: () => [
-    { openModal: mockOpenModal, sendTransaction: mockSendTransaction },
-    vi.fn(),
-  ],
+  useTonConnectUI: () => {
+    const ui: Record<string, unknown> = {
+      openModal: mockOpenModal,
+      sendTransaction: mockSendTransaction,
+      onModalStateChange: (cb: (state: { status: string; closeReason: string | null }) => void) => {
+        modalStateListeners.push(cb);
+        return () => {
+          const idx = modalStateListeners.indexOf(cb);
+          if (idx >= 0) modalStateListeners.splice(idx, 1);
+        };
+      },
+      onSingleWalletModalStateChange: (
+        cb: (state: { status: string; closeReason: string | null }) => void,
+      ) => {
+        singleModalStateListeners.push(cb);
+        return () => {
+          const idx = singleModalStateListeners.indexOf(cb);
+          if (idx >= 0) singleModalStateListeners.splice(idx, 1);
+        };
+      },
+    };
+    if (mockHasSingleWalletModal) {
+      ui.openSingleWalletModal = mockOpenSingleWalletModal;
+    }
+    return [ui, vi.fn()];
+  },
   useTonAddress: () => mockTonAddress,
   TonConnectUIProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -52,7 +83,10 @@ import {
   disconnectWalletConnect,
 } from "@/lib/wallets/walletconnect";
 import { isSolanaAvailable, connectSolana, sendSolanaTransfer } from "@/lib/wallets/solana";
-import { buildTonTransferMessage } from "@/lib/wallets/ton";
+import { buildGramTransferMessage, buildTonTransferMessage } from "@/lib/wallets/ton";
+import { Cell } from "@ton/core";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const defaultProps = {
   chain: "base" as const,
@@ -69,7 +103,27 @@ describe("WalletConnect", () => {
     vi.clearAllMocks();
     vi.mocked(isWalletConnectConfigured).mockReturnValue(false);
     mockTonAddress = "";
+    mockHasSingleWalletModal = true;
+    modalStateListeners.length = 0;
+    singleModalStateListeners.length = 0;
+    mockOpenModal.mockResolvedValue(undefined);
+    mockOpenSingleWalletModal.mockResolvedValue(undefined);
+    window.Telegram = undefined;
   });
+
+  function enableTelegramMiniApp() {
+    window.Telegram = {
+      WebApp: {
+        initData: "test_init_data",
+      },
+    };
+  }
+
+  function emitModalClosed(closeReason: string | null = "action-cancelled") {
+    for (const cb of [...modalStateListeners, ...singleModalStateListeners]) {
+      cb({ status: "closed", closeReason });
+    }
+  }
 
   it("always shows Connect Wallet button for EVM chains", () => {
     vi.mocked(isEvmAvailable).mockReturnValue(false);
@@ -458,5 +512,160 @@ describe("WalletConnect", () => {
 
     await user.click(screen.getByText("Pay $10.00 USDC"));
     expect(onStatus).toHaveBeenCalledWith("error", "Transaction cancelled");
+  });
+
+  // --- Telegram Mini App Gram tests ---
+
+  const gramMiniAppProps = {
+    ...defaultProps,
+    chain: "ton" as const,
+    token: "gram" as const,
+    tokenAddress: "",
+    walletAddress: "EQGramWallet",
+    gramNanograms: "6666666667",
+    gramComment: "pi_gram_quote",
+    gramAmount: "6.666666667",
+  };
+
+  it("renders a single Pay with Telegram Money CTA in a Mini App Gram checkout", () => {
+    enableTelegramMiniApp();
+    render(<WalletConnect {...gramMiniAppProps} />);
+    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeInTheDocument();
+    expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("keeps Connect TON Wallet for Gram checkout outside Telegram", () => {
+    render(<WalletConnect {...gramMiniAppProps} />);
+    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
+    expect(screen.queryByText("Pay with Telegram Money")).not.toBeInTheDocument();
+  });
+
+  it("sends a Gram transfer with a pi_ comment BOC from the Mini App CTA", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    mockSendTransaction.mockResolvedValue({ boc: "te6cckGramBoc" });
+
+    const onTxSent = vi.fn();
+    render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+
+    expect(buildGramTransferMessage).toHaveBeenCalledWith({
+      toAddress: "EQGramWallet",
+      nanograms: "6666666667",
+      comment: "pi_gram_quote",
+    });
+    const txMessage = mockSendTransaction.mock.calls[0][0] as {
+      messages: Array<{ payload: string }>;
+    };
+    const boc = Buffer.from(txMessage.messages[0].payload, "base64");
+    const slice = Cell.fromBoc(boc)[0].beginParse();
+    expect(slice.loadUint(32)).toBe(0);
+    expect(slice.loadStringTail()).toBe("pi_gram_quote");
+    expect(onTxSent).toHaveBeenCalledWith("te6cckGramBoc");
+  });
+
+  it("disables Pay with Telegram Money when the Gram quote is missing", () => {
+    enableTelegramMiniApp();
+    render(
+      <WalletConnect
+        {...gramMiniAppProps}
+        gramNanograms={undefined}
+        gramComment={undefined}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeDisabled();
+  });
+
+  it("opens the Telegram wallet modal on mainnet when Mini App Gram is disconnected", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    render(<WalletConnect {...gramMiniAppProps} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(mockOpenSingleWalletModal).toHaveBeenCalledWith("telegram");
+    expect(mockOpenModal).not.toHaveBeenCalled();
+  });
+
+  it("falls back to openModal when openSingleWalletModal is unavailable", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    mockHasSingleWalletModal = false;
+    render(<WalletConnect {...gramMiniAppProps} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(mockOpenModal).toHaveBeenCalled();
+    expect(mockOpenSingleWalletModal).not.toHaveBeenCalled();
+  });
+
+  it("uses openModal on ton_testnet and does not force the Telegram wallet modal", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    render(<WalletConnect {...gramMiniAppProps} chain="ton_testnet" />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(mockOpenModal).toHaveBeenCalled();
+    expect(mockOpenSingleWalletModal).not.toHaveBeenCalled();
+  });
+
+  it("recovers when the connect modal is dismissed without sending", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    const onTxSent = vi.fn();
+    render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(screen.getByText("Sending...")).toBeInTheDocument();
+
+    act(() => {
+      emitModalClosed("action-cancelled");
+    });
+
+    const payButton = screen.getByRole("button", { name: "Pay with Telegram Money" });
+    expect(payButton).toBeEnabled();
+    expect(onTxSent).not.toHaveBeenCalled();
+    expect(mockSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it("recovers when the user rejects the Gram transaction", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    mockSendTransaction.mockRejectedValue(new Error("User rejected the transaction"));
+
+    const onTxSent = vi.fn();
+    const onStatus = vi.fn();
+    render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} onStatus={onStatus} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(onStatus).toHaveBeenCalledWith("error", "Transaction cancelled");
+    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeEnabled();
+    expect(onTxSent).not.toHaveBeenCalled();
+  });
+
+  it("auto-sends after TonConnect reports an address following the Mini App CTA", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    mockSendTransaction.mockResolvedValue({ boc: "te6cckGramBoc" });
+    const onTxSent = vi.fn();
+    const { rerender } = render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
+
+    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    expect(mockSendTransaction).not.toHaveBeenCalled();
+
+    mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    rerender(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
+
+    await waitFor(() => {
+      expect(mockSendTransaction).toHaveBeenCalled();
+      expect(onTxSent).toHaveBeenCalledWith("te6cckGramBoc");
+    });
+  });
+
+  it("wires returnStrategy back on TonConnectUIProvider", () => {
+    const source = readFileSync(resolve(__dirname, "../../app/providers.tsx"), "utf8");
+    expect(source).toContain('actionsConfiguration={{ returnStrategy: "back" }}');
   });
 });

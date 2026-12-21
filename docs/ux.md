@@ -45,7 +45,7 @@ User picks a blockchain network:
 
 ### Step 2 — Choose Token
 
-The SPA picker offers USDC (default) and USDT. On TON it also offers Gram. On TON Testnet it offers Gram only. It does not offer aUSD. Optional `?chain=` and `?token=` query params preselect a supported pair on load (`chain=ton&token=gram` opens TON + Gram and shows Connect TON Wallet immediately). What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
+The SPA picker offers USDC (default) and USDT. On TON it also offers Gram. On TON Testnet it offers Gram only. It does not offer aUSD. Optional `?chain=` and `?token=` query params preselect a supported pair on load (`chain=ton&token=gram` opens TON + Gram and shows Connect TON Wallet immediately, or **Pay with Telegram Money** when the page is running inside a Telegram Mini App). What `POST /api/payment` accepts is the table under API Endpoints, which is the server check.
 
 ### Step 3 — Connect Wallet & Pay
 
@@ -58,8 +58,9 @@ SPA detects available wallets and shows the appropriate connect button. If no wa
   - ethers.js v6 wraps the 4902 error three different ways; all are detected
   - **WalletConnect v2** (Telegram WebApp / mobile browsers, where no `window.ethereum` exists): button labeled **"Connect with WalletConnect"**, shown when the build carries a WalletConnect project id (`NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`, set from the `WALLETCONNECT_PROJECT_ID` repo variable in the deploy workflow's Build step). The session is established via `@walletconnect/ethereum-provider` with the user-selected chain requested at connect time, and the same ethers.js transfer then runs over the WalletConnect provider. A **"WalletConnect docs"** link (https://docs.walletconnect.com/) sits with the EVM connect controls. With no project id configured, the page behaves exactly as the injected-only flow above.
 - **Solana**: Detects `window.phantom.solana` -> `connect()`. SPL token transfer via `@solana/spl-token`.
-- **TON**: TonConnect UI SDK modal. USDT/USDC use a Jetton transfer via TEP-74 (`@ton/core`). Gram uses a native TON transfer of the locked nanogram amount, with the checkout quote id as the text comment.
-- **Gram fallback**: if the customer cannot connect a wallet, the page shows the receiving address, the `ton://transfer/<ADDRESS>?amount=<nanograms>&text=<comment>` deep link, and a QR code of that link. **I've paid** asks the API to locate the incoming transfer by comment.
+- **TON**: TonConnect UI SDK modal. USDT/USDC use a Jetton transfer via TEP-74 (`@ton/core`). Gram uses a native TON transfer of the locked nanogram amount, with the checkout quote id as the text comment. TonConnect is initialized with `actionsConfiguration.returnStrategy = "back"` so the wallet returns the customer to checkout after approve or decline.
+- **Gram in a Telegram Mini App**: when `window.Telegram.WebApp.initData` is present, Gram checkout shows a single **Pay with Telegram Money** button. That button stays disabled until a live quote is locked. If no wallet is connected, mainnet opens the Telegram wallet (`openSingleWalletModal("telegram")`, falling back to the standard modal) and sends after connect. TON testnet always opens the standard wallet list, because Telegram Money is mainnet (`-239`) only. Dismissing the modal or rejecting the transaction restores the button.
+- **Gram fallback**: if the customer cannot connect a wallet, the page shows the receiving address, the `ton://transfer/<ADDRESS>?amount=<nanograms>&text=<comment>` deep link, and a QR code of that link. **I've paid** asks the API to locate the incoming transfer by comment. Outside Telegram this fallback stays expanded. Inside a Mini App it is collapsed behind **Pay manually**. Returning to the Mini App (`activated`, Bot API 8.0+) locates the transfer only after the customer has started paying.
 
 **USDT/USDC checkout does not show raw wallet addresses.** Gram checkout shows the receiving address because the deep-link fallback needs it.
 
