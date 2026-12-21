@@ -11,7 +11,7 @@ Existing USDT/USDC Jetton verification on `ton` is unchanged and still reads `/j
 
 Checkout stays on the hosted pay page. There is no in-bot Gram invoice.
 A payment link can skip the picker with `chain=ton&token=gram` (case-insensitive).
-That pair preselects TON + Gram and shows Connect TON Wallet on first paint.
+That pair preselects TON + Gram and shows Connect TON Wallet on first paint, or **Pay with Telegram Money** when checkout is running inside a Telegram Mini App.
 `chain=ton_testnet&token=gram` does the same for TON testnet when `/api/config` lists `ton_testnet`.
 Unknown `chain` or `token` values fall back to the default Base + USDC selection.
 These query params are unsigned UI hints: `verifyCheckoutIntent` still hashes the existing payment fields, so a signed URL keeps working after `chain` and `token` are appended.
@@ -65,6 +65,41 @@ Error paths that never credit:
 - Underpayment, overpayment (outside 1%), or payment after quote expiry → hold-and-page (`HOLD_AND_PAGE` log, `metadata.hold=true`, status `failed`, no `payment.verified`).
 - Replayed `tx_hash` on the same `chain_id` → `409` (`UNIQUE(tx_hash, chain_id)`).
 - New `txHash` on a quote whose payment is already terminal (`failed`, `succeeded` / confirmed, or `canceled`) → `409` before any Toncenter call. Pending statuses (`requires_payment_method`, `processing`) still accept a first submission.
+
+## Telegram Mini App TON Connect flow
+
+Inside a Telegram Mini App (`window.Telegram.WebApp.initData`), Gram checkout uses one primary **Pay with Telegram Money** control. The generic Connect TON Wallet button is not rendered beside it. TonConnect is created with `actionsConfiguration: { returnStrategy: "back" }`.
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant MiniApp as Telegram Mini App checkout
+  participant TC as TON Connect
+  participant Wallet as Telegram Money
+  participant API as CryptoPayments API
+
+  User->>MiniApp: Open Gram checkout in Telegram
+  MiniApp->>API: POST /api/gram/quote
+  API-->>MiniApp: quoteId, nanograms, wallet, comment, expiresAt
+  MiniApp-->>User: Pay with Telegram Money (disabled until quote is live)
+  User->>MiniApp: Tap Pay with Telegram Money
+  alt wallet already connected
+    MiniApp->>TC: sendTransaction(native Gram + pi_ comment)
+  else disconnected on mainnet
+    MiniApp->>TC: openSingleWalletModal("telegram") or openModal()
+    TC->>Wallet: Connect Telegram Money
+    Wallet-->>TC: account
+    MiniApp->>TC: sendTransaction(native Gram + pi_ comment)
+  else disconnected on ton_testnet
+    MiniApp->>TC: openModal()
+    Note over MiniApp,TC: Telegram Money is mainnet -239 only
+  end
+  Wallet-->>MiniApp: signed BOC
+  MiniApp->>API: POST /api/payment token=gram quoteId txHash=BOC
+  API-->>MiniApp: verified
+```
+
+Mini App checkout keeps the address / QR / `ton://` fallback behind **Pay manually**. Outside Telegram the fallback stays expanded. If the customer dismisses the connect modal or rejects the transaction, the Pay button recovers and no payment is submitted. Returning to the Mini App fires `activated` (Bot API 8.0+). Checkout then calls `POST /api/gram/locate` only after the customer has started paying, so an idle app switch does not flash a transfer-not-found error.
 
 ## Rate source and resilience
 
@@ -175,6 +210,14 @@ Toncenter keys are optional. When `TONCENTER_API_KEY` or `TONCENTER_TESTNET_API_
 | aUSD `eth_sepolia` regression | existing server |
 | Checkout offers TON → Gram, amount, countdown, address, deep link, QR | web |
 | `/pay?chain=ton&token=gram` preselects TON + Gram and shows Connect TON Wallet | web |
+| Mini App Gram checkout shows one Pay with Telegram Money CTA and collapses fallback | web |
+| Non-Telegram Gram checkout keeps the fallback expanded | web |
+| Mini App Pay sends a `pi_...` comment BOC and submits it | web |
+| TonConnectUIProvider sets `returnStrategy: "back"` | web |
+| Pay manually expands the Gram fallback | web |
+| Modal dismiss / tx reject restores the Pay button | web |
+| `activated` locates only after payment starts and unregisters on unmount | web |
+| `ton_testnet` uses `openModal()`, not `openSingleWalletModal("telegram")` | web |
 | Unknown `chain`/`token` query values fall back to Base + USDC | web |
 | Signed checkout HMAC still verifies when `chain` and `token` are present | server |
 | TonConnect native transfer carries comment | web ton helpers |

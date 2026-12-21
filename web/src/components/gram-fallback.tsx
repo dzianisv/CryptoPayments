@@ -12,6 +12,7 @@ interface GramFallbackProps {
   disabled?: boolean;
   locating?: boolean;
   onPaid: () => void;
+  onInitiate?: () => void;
 }
 
 export function GramFallback({
@@ -22,6 +23,7 @@ export function GramFallback({
   disabled,
   locating,
   onPaid,
+  onInitiate,
 }: GramFallbackProps) {
   const deepLink = buildGramDeepLink({
     toAddress: walletAddress,
@@ -63,13 +65,17 @@ export function GramFallback({
       )}
       <a
         href={deepLink}
+        onClick={() => onInitiate?.()}
         className="block w-full rounded-lg border border-[#0098ea] px-4 py-2 text-center text-sm font-semibold text-[#0098ea] hover:bg-[#0098ea]/10"
       >
         Open in TON wallet
       </a>
       <button
         type="button"
-        onClick={onPaid}
+        onClick={() => {
+          onInitiate?.();
+          onPaid();
+        }}
         disabled={disabled || locating}
         className={`w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white ${
           disabled || locating ? "opacity-50 cursor-not-allowed" : "hover:bg-accent-hover cursor-pointer"
