@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fetchConfig, submitPayment, checkPaymentStatus } from "@/lib/api";
+import { fetchConfig, submitPayment, checkPaymentStatus, fetchGramQuote, locateGramTransfer } from "@/lib/api";
 import { API_BASE } from "@/lib/config";
 
 // Mock global fetch
@@ -142,6 +142,84 @@ describe("API client", () => {
       await expect(checkPaymentStatus("pay_xxx")).rejects.toThrow(
         "Payment not found: 404",
       );
+    });
+  });
+
+  describe("fetchGramQuote", () => {
+    it("posts signed checkout fields including tenantType and initData", async () => {
+      const quoteReq = {
+        chainId: "ton" as const,
+        token: "gram" as const,
+        idType: "tg" as const,
+        uid: "42",
+        plan: "starter",
+        tenantType: "team" as const,
+        vmProvider: "hetzner" as const,
+        hostType: "vps" as const,
+        deploymentType: "openclaw",
+        initData: "query_id=AAE&user=%7B%22id%22%3A42%7D&auth_date=1&hash=abc",
+        exp: "1999999999",
+        sig: "abc123",
+      };
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ quoteId: "pi_gram_quote" }),
+      });
+
+      await fetchGramQuote(quoteReq);
+      expect(mockFetch).toHaveBeenCalledWith(`${API_BASE}/api/gram/quote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(quoteReq),
+      });
+    });
+
+    it("throws Authentication required on 401", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: () => Promise.resolve({ error: "Authentication required" }),
+      });
+      await expect(
+        fetchGramQuote({
+          chainId: "ton",
+          token: "gram",
+          idType: "tg",
+          uid: "42",
+          plan: "starter",
+        }),
+      ).rejects.toThrow("Authentication required");
+    });
+  });
+
+  describe("locateGramTransfer", () => {
+    it("posts signed checkout fields including tenantType and initData", async () => {
+      const locateReq = {
+        quoteId: "pi_gram_quote",
+        chainId: "ton",
+        idType: "tg" as const,
+        uid: "42",
+        plan: "starter",
+        tenantType: "team" as const,
+        vmProvider: "hetzner" as const,
+        hostType: "vps" as const,
+        deploymentType: "openclaw",
+        initData: "query_id=AAE&user=%7B%22id%22%3A42%7D&auth_date=1&hash=abc",
+        exp: "1999999999",
+        sig: "abc123",
+      };
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ txHash: "located_hash" }),
+      });
+
+      const result = await locateGramTransfer(locateReq);
+      expect(mockFetch).toHaveBeenCalledWith(`${API_BASE}/api/gram/locate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(locateReq),
+      });
+      expect(result).toEqual({ txHash: "located_hash" });
     });
   });
 });

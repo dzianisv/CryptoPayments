@@ -359,6 +359,10 @@ export function createApp(injectedDb?: DB) {
       apiKey?: string;
       exp?: string;
       sig?: string;
+      tenantType?: string;
+      vmProvider?: string;
+      hostType?: string;
+      deploymentType?: string;
     }>();
 
     const auth = await authenticateCheckoutBody(body);

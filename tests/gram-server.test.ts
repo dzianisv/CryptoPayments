@@ -11,6 +11,7 @@ process.env.WALLET_TON_TESTNET = "EQTestnetGramWallet";
 process.env.WALLET_BASE = "0xTestBaseWallet";
 process.env.WALLET_ETH = "0xTestEthWallet";
 process.env.WALLET_SOL = "TestSolWallet";
+process.env.TELEGRAM_BOT_TOKEN = "123456:TestBotToken";
 process.env.PORT = "0";
 
 vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
@@ -33,16 +34,67 @@ vi.mock("../src/verify.js", async (importOriginal) => {
     ...actual,
     verifyTransfer: vi.fn(),
     verifyTonNativeTransfer: vi.fn(),
+    findTonNativeTransferByComment: vi.fn(),
   };
 });
 
 import { createMockPool } from "./mock-pool.js";
 
 const { createApp } = await import("../src/server.js");
-const { verifyTonNativeTransfer, verifyTransfer } = await import("../src/verify.js");
+const { verifyTonNativeTransfer, verifyTransfer, findTonNativeTransferByComment } = await import("../src/verify.js");
 const { fetchGramUsdRate, usdToNanograms } = await import("../src/rates.js");
 const mockedNative = vi.mocked(verifyTonNativeTransfer);
 const mockedJetton = vi.mocked(verifyTransfer);
+const mockedLocate = vi.mocked(findTonNativeTransferByComment);
+
+const TELEGRAM_BOT_TOKEN = "123456:TestBotToken";
+
+function signCheckoutIntent(params: Record<string, string>): string {
+  const searchParams = new URLSearchParams(params);
+  const canonical = [...searchParams.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+  return createHmac("sha256", "test-callback-secret").update(canonical).digest("hex");
+}
+
+function buildSignedCheckout(params: Record<string, string>) {
+  return { ...params, sig: signCheckoutIntent(params) };
+}
+
+function signedGramCheckout(extra: Record<string, string> = {}) {
+  return buildSignedCheckout({
+    plan: "byok",
+    uid: "42",
+    idtype: "tg",
+    exp: String(Math.floor(Date.now() / 1000) + 600),
+    tenantType: "team",
+    tenant: "team",
+    vmp: "hetzner",
+    hostType: "vps",
+    deploymentType: "openclaw",
+    ...extra,
+  });
+}
+
+function buildInitData(params: Record<string, string>, botToken = TELEGRAM_BOT_TOKEN): string {
+  const entries = Object.entries(params)
+    .map(([k, v]) => `${k}=${v}`)
+    .sort();
+  const dataCheckString = entries.join("\n");
+  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const hash = createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
+  const sp = new URLSearchParams(params);
+  sp.set("hash", hash);
+  return sp.toString();
+}
+
+function miniAppInitData(uid = "42") {
+  return buildInitData({
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id: Number(uid), first_name: "Test" }),
+  });
+}
 
 async function createQuote(app: ReturnType<typeof createApp>, chainId = "ton") {
   const res = await app.request("/api/gram/quote", {
@@ -116,6 +168,227 @@ describe("Gram API", () => {
     const quote = await res.json();
     expect(quote.chainId).toBe("ton");
     expect(quote.token).toBe("gram");
+  });
+
+  it("accepts a signed Gram quote that includes tenantType", async () => {
+    const checkout = signedGramCheckout();
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        tenantType: checkout.tenantType,
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: checkout.sig,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const quote = await res.json();
+    expect(quote.chainId).toBe("ton");
+    expect(quote.token).toBe("gram");
+  });
+
+  it("rejects a signed Gram quote when tenantType is omitted", async () => {
+    const checkout = signedGramCheckout();
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: checkout.sig,
+      }),
+    });
+
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toBe("Authentication required");
+  });
+
+  it("rejects a Gram quote with a tampered checkout signature", async () => {
+    const checkout = signedGramCheckout();
+    const tampered = checkout.sig.replace(/[0-9a-f]/, (ch) => (ch === "a" ? "b" : "a"));
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        tenantType: checkout.tenantType,
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: tampered,
+      }),
+    });
+
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toBe("Authentication required");
+  });
+
+  it("accepts a Gram quote authenticated with Mini App initData", async () => {
+    const res = await app.request("/api/gram/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: "ton",
+        token: "gram",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        initData: miniAppInitData("42"),
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const quote = await res.json();
+    expect(quote.token).toBe("gram");
+  });
+
+  it("accepts a signed Gram locate that includes tenantType", async () => {
+    const quote = await createQuote(app);
+    mockedLocate.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "located-gram",
+        comment: quote.comment,
+      },
+    });
+    const checkout = signedGramCheckout();
+    const res = await app.request("/api/gram/locate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId: quote.quoteId,
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        tenantType: checkout.tenantType,
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: checkout.sig,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.txHash).toBe("located-gram");
+  });
+
+  it("rejects a signed Gram locate when tenantType is omitted", async () => {
+    const quote = await createQuote(app);
+    const checkout = signedGramCheckout();
+    const res = await app.request("/api/gram/locate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId: quote.quoteId,
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: checkout.sig,
+      }),
+    });
+
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toBe("Authentication required");
+    expect(mockedLocate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Gram locate with a tampered checkout signature", async () => {
+    const quote = await createQuote(app);
+    const checkout = signedGramCheckout();
+    const tampered = checkout.sig.replace(/[0-9a-f]/, (ch) => (ch === "a" ? "b" : "a"));
+    const res = await app.request("/api/gram/locate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId: quote.quoteId,
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        tenantType: checkout.tenantType,
+        vmProvider: checkout.vmp,
+        hostType: checkout.hostType,
+        deploymentType: checkout.deploymentType,
+        exp: checkout.exp,
+        sig: tampered,
+      }),
+    });
+
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toBe("Authentication required");
+    expect(mockedLocate).not.toHaveBeenCalled();
+  });
+
+  it("accepts a Gram locate authenticated with Mini App initData", async () => {
+    const quote = await createQuote(app);
+    mockedLocate.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "located-miniapp",
+        comment: quote.comment,
+      },
+    });
+    const res = await app.request("/api/gram/locate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId: quote.quoteId,
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        initData: miniAppInitData("42"),
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.txHash).toBe("located-miniapp");
   });
 
   it("locks a 30-minute quote with rate, source, and nanograms", async () => {
