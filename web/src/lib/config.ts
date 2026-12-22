@@ -25,6 +25,7 @@ export interface PaymentRequest {
   tenantType?: "personal" | "team";
   vmProvider?: "azure" | "hetzner";
   hostType?: "vps";
+  deploymentType?: string;
   amountUsd?: string;
   callbackUrl?: string;
   initData?: string;
@@ -33,7 +34,17 @@ export interface PaymentRequest {
   quoteId?: string;
 }
 
-export interface GramQuoteRequest {
+export interface GramCheckoutAuth {
+  tenantType?: "personal" | "team";
+  vmProvider?: "azure" | "hetzner";
+  hostType?: "vps";
+  deploymentType?: string;
+  initData?: string;
+  exp?: string;
+  sig?: string;
+}
+
+export interface GramQuoteRequest extends GramCheckoutAuth {
   chainId: ChainId;
   token: "gram";
   idType: "tg" | "email";
@@ -42,9 +53,17 @@ export interface GramQuoteRequest {
   topup?: string;
   amountUsd?: string;
   callbackUrl?: string;
-  initData?: string;
-  exp?: string;
-  sig?: string;
+}
+
+export interface GramLocateRequest extends GramCheckoutAuth {
+  quoteId: string;
+  chainId: string;
+  idType: "tg" | "email";
+  uid: string;
+  plan?: string;
+  topup?: string;
+  amountUsd?: string;
+  callbackUrl?: string;
 }
 
 export interface GramQuote {

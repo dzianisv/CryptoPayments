@@ -57,6 +57,7 @@ export default function PayPage() {
   const [tenantType, setTenantType] = useState<"personal" | "team" | "">("");
   const [vmProvider, setVmProvider] = useState<"azure" | "hetzner" | "">("");
   const [hostType, setHostType] = useState<"vps" | "">("");
+  const [deploymentType, setDeploymentType] = useState("");
   const [amountUsd, setAmountUsd] = useState("");
   const [intentExp, setIntentExp] = useState("");
   const [intentSig, setIntentSig] = useState("");
@@ -112,6 +113,7 @@ export default function PayPage() {
     const pTenantType = params.get("tenantType") || params.get("tenant") || "";
     const pVmProvider = params.get("vmp") || params.get("vmProvider") || "";
     const pHostType = params.get("hostType") || "";
+    const pDeploymentType = params.get("deploymentType") || "";
     const pAmountUsd = params.get("amountUsd") || "";
     const pExp = params.get("exp") || "";
     const pSig = params.get("sig") || "";
@@ -146,6 +148,7 @@ export default function PayPage() {
     setTenantType(pTenantType === "team" || pTenantType === "personal" ? pTenantType : "");
     setVmProvider(pVmProvider === "azure" || pVmProvider === "hetzner" ? pVmProvider : "");
     setHostType(pHostType === "vps" ? "vps" : "");
+    setDeploymentType(pDeploymentType);
     setAmountUsd(pAmountUsd);
     setIntentExp(pExp);
     setIntentSig(pSig);
@@ -185,6 +188,18 @@ export default function PayPage() {
   // Get token contract address
   const tokenAddress = config?.tokens[selectedChain]?.[selectedToken] ?? "";
   const visibleTokens = useMemo(() => tokensForChain(selectedChain), [selectedChain]);
+  // HMAC verification covers these signed checkout fields. Quote, locate, and
+  // payment must all forward them; omitting tenantType outside Telegram Mini
+  // App initData makes the Gram browser link fail with 401.
+  const checkoutAuth = {
+    tenantType: tenantType || undefined,
+    vmProvider: vmProvider || undefined,
+    hostType: hostType || undefined,
+    deploymentType: deploymentType || undefined,
+    initData: initData || undefined,
+    exp: intentExp || undefined,
+    sig: intentSig || undefined,
+  };
 
   useEffect(() => {
     if (!visibleTokens.some((t) => t.id === selectedToken)) {
@@ -207,9 +222,7 @@ export default function PayPage() {
       topup: topup || undefined,
       amountUsd: amountUsd || undefined,
       callbackUrl: callbackUrl || undefined,
-      initData: initData || undefined,
-      exp: intentExp || undefined,
-      sig: intentSig || undefined,
+      ...checkoutAuth,
     })
       .then((quote) => {
         if (!cancelled) setGramQuote(quote);
@@ -226,7 +239,7 @@ export default function PayPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, initData, intentExp, intentSig]);
+  }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig]);
 
   useEffect(() => {
     if (!gramQuote?.expiresAt) {
@@ -253,7 +266,7 @@ export default function PayPage() {
       await doSubmit(hash);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, amountUsd, intentExp, intentSig, gramQuote],
+    [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, deploymentType, amountUsd, intentExp, intentSig, gramQuote],
   );
 
   const locateAndSubmitGram = useCallback(async () => {
@@ -270,9 +283,7 @@ export default function PayPage() {
         topup: topup || undefined,
         amountUsd: amountUsd || undefined,
         callbackUrl: callbackUrl || undefined,
-        initData: initData || undefined,
-        exp: intentExp || undefined,
-        sig: intentSig || undefined,
+        ...checkoutAuth,
       });
       await doSubmit(found.txHash);
     } catch (err) {
@@ -284,7 +295,7 @@ export default function PayPage() {
       setLocating(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, initData, intentExp, intentSig]);
+  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig]);
 
   // Returning to the Mini App after Telegram Money / a TON wallet should
   // look up the transfer, but only after the customer started paying.
@@ -334,6 +345,7 @@ export default function PayPage() {
         tenantType: tenantType || undefined,
         vmProvider: vmProvider || undefined,
         hostType: hostType || undefined,
+        deploymentType: deploymentType || undefined,
         amountUsd: amountUsd || undefined,
         callbackUrl: callbackUrl || undefined,
         initData: initData || undefined,

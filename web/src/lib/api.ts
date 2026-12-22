@@ -1,6 +1,6 @@
 // API client for the CryptoPayments Edge Function
 
-import { API_BASE, type AppConfig, type GramQuote, type GramQuoteRequest, type PaymentRequest, type PaymentResult } from "./config";
+import { API_BASE, type AppConfig, type GramLocateRequest, type GramQuote, type GramQuoteRequest, type PaymentRequest, type PaymentResult } from "./config";
 
 // #6072 (b): the config fetch was unbounded — a hung/slow /api/config kept the
 // pay page on its loading spinner forever (page.tsx renders "Select network"
@@ -62,19 +62,7 @@ export async function fetchGramQuote(body: GramQuoteRequest): Promise<GramQuote>
   return data;
 }
 
-export async function locateGramTransfer(body: {
-  quoteId: string;
-  chainId: string;
-  idType: "tg" | "email";
-  uid: string;
-  plan?: string;
-  topup?: string;
-  amountUsd?: string;
-  callbackUrl?: string;
-  initData?: string;
-  exp?: string;
-  sig?: string;
-}): Promise<{ txHash: string }> {
+export async function locateGramTransfer(body: GramLocateRequest): Promise<{ txHash: string }> {
   const res = await fetch(`${API_BASE}/api/gram/locate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

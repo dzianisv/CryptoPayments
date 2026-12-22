@@ -535,4 +535,168 @@ describe("PayPage", () => {
     expect(mockOpenModal).toHaveBeenCalled();
     expect(mockOpenSingleWalletModal).not.toHaveBeenCalled();
   });
+
+  it("forwards signed tenantType fields on Gram quote outside Telegram", async () => {
+    gramPayParams({
+      tenantType: "team",
+      vmp: "hetzner",
+      hostType: "vps",
+      deploymentType: "openclaw",
+      exp: "1999999999",
+      sig: "abc123",
+    });
+    render(<PayPage />);
+
+    await waitFor(() => {
+      expect(fetchGramQuote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chainId: "ton",
+          token: "gram",
+          uid: "12345",
+          tenantType: "team",
+          vmProvider: "hetzner",
+          hostType: "vps",
+          deploymentType: "openclaw",
+          exp: "1999999999",
+          sig: "abc123",
+        }),
+      );
+    });
+    expect(vi.mocked(fetchGramQuote).mock.calls[0][0].initData).toBeUndefined();
+  });
+
+  it("forwards Mini App initData together with signed tenantType on Gram quote", async () => {
+    enableTelegramMiniApp();
+    gramPayParams({
+      tenantType: "team",
+      vmp: "hetzner",
+      hostType: "vps",
+      deploymentType: "openclaw",
+      exp: "1999999999",
+      sig: "abc123",
+    });
+    render(<PayPage />);
+
+    await waitFor(() => {
+      expect(fetchGramQuote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantType: "team",
+          vmProvider: "hetzner",
+          hostType: "vps",
+          deploymentType: "openclaw",
+          initData: "test_init_data",
+          exp: "1999999999",
+          sig: "abc123",
+        }),
+      );
+    });
+  });
+
+  it("forwards signed tenantType fields and Mini App initData on Gram locate", async () => {
+    const user = userEvent.setup();
+    const handlers: Record<string, () => void> = {};
+    enableTelegramMiniApp({
+      onEvent: (event: string, handler: () => void) => {
+        handlers[event] = handler;
+      },
+      offEvent: vi.fn(),
+    });
+    gramPayParams({
+      tenantType: "team",
+      vmp: "hetzner",
+      hostType: "vps",
+      deploymentType: "openclaw",
+      exp: "1999999999",
+      sig: "abc123",
+    });
+    vi.mocked(locateGramTransfer).mockResolvedValue({ txHash: "located_hash" });
+    vi.mocked(submitPayment).mockResolvedValue({
+      payment: {
+        id: "pay_1",
+        status: "verified",
+        amount_usd: 5,
+        token: "gram",
+        chain_id: "ton",
+        plan_id: "starter",
+        tx_hash: "located_hash",
+      },
+    });
+
+    render(<PayPage />);
+    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    await waitFor(() => expect(payButton).toBeEnabled());
+    await user.click(payButton);
+
+    await act(async () => {
+      handlers.activated?.();
+    });
+    await waitFor(() => {
+      expect(locateGramTransfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quoteId: "pi_gram_quote",
+          tenantType: "team",
+          vmProvider: "hetzner",
+          hostType: "vps",
+          deploymentType: "openclaw",
+          initData: "test_init_data",
+          exp: "1999999999",
+          sig: "abc123",
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(submitPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantType: "team",
+          vmProvider: "hetzner",
+          hostType: "vps",
+          deploymentType: "openclaw",
+          initData: "test_init_data",
+        }),
+      );
+    });
+  });
+
+  it("forwards signed tenantType fields on Gram locate outside Telegram", async () => {
+    const user = userEvent.setup();
+    gramPayParams({
+      tenantType: "team",
+      vmp: "hetzner",
+      hostType: "vps",
+      deploymentType: "openclaw",
+      exp: "1999999999",
+      sig: "abc123",
+    });
+    vi.mocked(locateGramTransfer).mockResolvedValue({ txHash: "located_hash" });
+    vi.mocked(submitPayment).mockResolvedValue({
+      payment: {
+        id: "pay_1",
+        status: "verified",
+        amount_usd: 5,
+        token: "gram",
+        chain_id: "ton",
+        plan_id: "starter",
+        tx_hash: "located_hash",
+      },
+    });
+
+    render(<PayPage />);
+    const paid = await screen.findByText("I've paid");
+    await user.click(paid);
+
+    await waitFor(() => {
+      expect(locateGramTransfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quoteId: "pi_gram_quote",
+          tenantType: "team",
+          vmProvider: "hetzner",
+          hostType: "vps",
+          deploymentType: "openclaw",
+          exp: "1999999999",
+          sig: "abc123",
+        }),
+      );
+    });
+    expect(vi.mocked(locateGramTransfer).mock.calls[0][0].initData).toBeUndefined();
+  });
 });
