@@ -19,9 +19,26 @@ interface AmountDisplayProps {
   chain: ChainId;
   gramAmount?: string;
   quoteExpiresAt?: string;
+  quoteLoading?: boolean;
 }
 
-export function AmountDisplay({ amount, token, chain, gramAmount, quoteExpiresAt }: AmountDisplayProps) {
+function formatGramAmount(gramAmount: string): string {
+  const value = Number(gramAmount);
+  if (!Number.isFinite(value)) return gramAmount;
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 9,
+  });
+}
+
+export function AmountDisplay({
+  amount,
+  token,
+  chain,
+  gramAmount,
+  quoteExpiresAt,
+  quoteLoading,
+}: AmountDisplayProps) {
   const [remaining, setRemaining] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,24 +62,33 @@ export function AmountDisplay({ amount, token, chain, gramAmount, quoteExpiresAt
     return () => clearInterval(id);
   }, [quoteExpiresAt]);
 
+  if (token === "gram") {
+    return (
+      <div className="rounded-xl border border-border bg-surface p-5 text-center">
+        <div className="text-4xl font-bold tracking-tight">${amount.toFixed(2)}</div>
+        {quoteLoading && !gramAmount ? (
+          <div className="mt-2 text-sm text-muted">Getting price…</div>
+        ) : gramAmount ? (
+          <div className="mt-1 text-base text-muted">≈ {formatGramAmount(gramAmount)} GRAM</div>
+        ) : null}
+        {remaining && remaining !== "expired" && (
+          <div className="mt-2 text-xs text-muted">Price locked for {remaining}</div>
+        )}
+        {remaining === "expired" && (
+          <div className="mt-2 text-xs text-warning">Price expired</div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-xl border border-border bg-surface p-5 text-center">
       <div className="text-3xl font-bold tracking-tight">
         ${amount.toFixed(2)}
       </div>
-      {token === "gram" && gramAmount && (
-        <div className="mt-1 text-lg font-semibold tracking-tight">
-          {gramAmount} GRAM
-        </div>
-      )}
       <div className="mt-1 text-sm text-muted">
-        {token === "gram" ? "Gram" : token.toUpperCase()} on {CHAIN_NAMES[chain]}
+        {token.toUpperCase()} on {CHAIN_NAMES[chain]}
       </div>
-      {token === "gram" && remaining && (
-        <div className="mt-2 text-xs text-muted">
-          {remaining === "expired" ? "Quote expired — request a new quote" : `Quote expires in ${remaining}`}
-        </div>
-      )}
     </div>
   );
 }

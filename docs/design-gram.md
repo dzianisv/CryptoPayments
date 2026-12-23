@@ -43,7 +43,9 @@ sequenceDiagram
   else pending quote
     API->>TON: GET /transactions (not /jetton/transfers)
     TON-->>API: masterchain-final tx
-    alt bounced / wrong recipient / unconfirmed / bad comment
+    alt not_found / unconfirmed
+      API-->>Pay: 202 pending, quote stays pending
+    else bounced / wrong recipient / bad comment
       API-->>Pay: 400, not credited
     else under / over / expired quote
       API->>API: HOLD_AND_PAGE, status failed, hold metadata
@@ -60,7 +62,8 @@ Error paths that never credit:
 
 - Quote rate unavailable → `503`, no quote row used for payment.
 - `gram` on a non-TON chain → `400`.
-- Wrong recipient, bounced, aborted, unconfirmed / non-masterchain → `400`.
+- Wrong recipient, bounced, aborted, or a comment that does not match the quote → `400`, quote `failed`.
+- Transfer not yet indexed (`not_found`) or not yet masterchain-final (`unconfirmed`) → `202 { status: "pending" }`, quote stays `pending` so checkout can retry or locate.
 - Comment present and not equal to the quote id → `400`.
 - Underpayment, overpayment (outside 1%), or payment after quote expiry → hold-and-page (`HOLD_AND_PAGE` log, `metadata.hold=true`, status `failed`, no `payment.verified`).
 - Replayed `tx_hash` on the same `chain_id` → `409` (`UNIQUE(tx_hash, chain_id)`).

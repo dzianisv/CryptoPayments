@@ -714,6 +714,151 @@ describe("Gram API", () => {
     expect(second.status).toBe(409);
   });
 
+  it("keeps a quote pending when Toncenter has not indexed the transfer yet", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "not_found" });
+    const first = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-pending-boc",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(first.status).toBe(202);
+    const pendingBody = await first.json();
+    expect(pendingBody.status).toBe("pending");
+    expect(pendingBody.reason).toBe("not_found");
+    expect(pendingBody.payment.status).toBe("pending");
+
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "unconfirmed" });
+    const second = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-pending-boc",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(second.status).toBe(202);
+    const unconfirmedBody = await second.json();
+    expect(unconfirmedBody.status).toBe("pending");
+    expect(unconfirmedBody.reason).toBe("unconfirmed");
+    expect(unconfirmedBody.payment.status).toBe("pending");
+
+    mockedLocate.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-pending-boc",
+        comment: quote.comment,
+      },
+    });
+    const locate = await app.request("/api/gram/locate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quoteId: quote.quoteId,
+        chainId: "ton",
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(locate.status).toBe(200);
+    expect((await locate.json()).txHash).toBe("gram-pending-boc");
+
+    mockedNative.mockResolvedValueOnce({
+      ok: true,
+      transfer: {
+        from: "EQSender",
+        to: "EQMainnetGramWallet",
+        amountRaw: quote.nanograms,
+        amountUsd: 0,
+        token: "gram",
+        blockNumber: 99,
+        txHash: "gram-pending-boc",
+        comment: quote.comment,
+      },
+    });
+    const third = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-pending-boc",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(third.status).toBe(200);
+    const verified = await third.json();
+    expect(verified.payment.status).toBe("verified");
+    expect(verified.payment.amount_usd).toBe(5);
+  });
+
+  it("still marks a bounced transfer failed after a pending retry window", async () => {
+    const quote = await createQuote(app);
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "not_found" });
+    const pending = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-later-bounce",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(pending.status).toBe(202);
+
+    mockedNative.mockResolvedValueOnce({ ok: false, reason: "bounced" });
+    const bounced = await app.request("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        txHash: "gram-later-bounce",
+        chainId: "ton",
+        token: "gram",
+        quoteId: quote.quoteId,
+        idType: "tg",
+        uid: "42",
+        plan: "byok",
+        apiKey: "test-api-key",
+      }),
+    });
+    expect(bounced.status).toBe(400);
+    const body = await bounced.json();
+    expect(body.error).toMatch(/bounced/i);
+    expect(body.payment.status).toBe("failed");
+  });
+
   it("rejects a bounced transfer", async () => {
     const quote = await createQuote(app);
     mockedNative.mockResolvedValueOnce({ ok: false, reason: "bounced" });

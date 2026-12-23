@@ -843,6 +843,9 @@ export async function markPaymentVerified(
   );
 }
 
+/** Mark a payment intent failed. Call only for terminal Gram failures
+ *  (`wrong_recipient`, `bounced`, `aborted`, invalid payload, …). A transfer
+ *  that is not yet indexed or not yet masterchain-final must stay pending. */
 export async function markPaymentFailed(db: DB, id: string): Promise<void> {
   await updatePaymentIntentStatus(db, id, "failed");
 }

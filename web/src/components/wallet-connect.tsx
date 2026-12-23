@@ -14,6 +14,8 @@ import { buildGramTransferMessage, buildTonTransferMessage } from "@/lib/wallets
 import { useTonConnectUI, useTonAddress } from "@tonconnect/ui-react";
 import type { StatusType } from "./status-message";
 import type { Signer } from "ethers";
+import { isTelegramMiniApp } from "@/lib/telegram";
+import { isWalletCancellation } from "@/lib/payer-errors";
 
 const INSTALL_URLS: Record<string, { name: string; url: string }> = {
   evm: { name: "EVM wallet", url: "https://metamask.io/download/" },
@@ -21,10 +23,7 @@ const INSTALL_URLS: Record<string, { name: string; url: string }> = {
   ton: { name: "Tonkeeper", url: "https://tonkeeper.com/" },
 };
 
-/** True when the hosted checkout is running inside a Telegram Mini App. */
-export function isTelegramMiniApp(): boolean {
-  return typeof window !== "undefined" && Boolean(window.Telegram?.WebApp?.initData);
-}
+export { isTelegramMiniApp };
 
 /** Map raw wallet/ethers errors to user-friendly messages */
 function friendlyError(err: unknown): string {
@@ -65,6 +64,7 @@ interface WalletConnectProps {
   gramNanograms?: string;
   gramComment?: string;
   gramAmount?: string;
+  gramQuoteLoading?: boolean;
   onPaymentInitiated?: () => void;
 }
 
@@ -80,6 +80,7 @@ export function WalletConnect({
   gramNanograms,
   gramComment,
   gramAmount,
+  gramQuoteLoading,
   onPaymentInitiated,
 }: WalletConnectProps) {
   const [connectedAddress, setConnectedAddress] = useState<string | null>(null);
@@ -103,8 +104,13 @@ export function WalletConnect({
   const isTon = isTonChain(chain);
   const isGram = token === "gram";
   const inTelegramMiniApp = isTelegramMiniApp();
-  const gramMiniAppPay = isGram && inTelegramMiniApp;
+  const gramOneTapPay = isGram;
   const gramQuoteReady = Boolean(gramNanograms && gramComment);
+  const gramPayLabel = gramQuoteLoading
+    ? "Getting price…"
+    : gramQuoteReady
+      ? `Pay $${amount.toFixed(2)} with Telegram Money`
+      : "Price unavailable";
 
   function clearArmedGramPay() {
     pendingGramPayRef.current = false;
@@ -160,16 +166,16 @@ export function WalletConnect({
   // If the user armed Pay with Telegram Money while disconnected, send as
   // soon as TonConnect reports an address.
   useEffect(() => {
-    if (!pendingGramPayRef.current || !gramMiniAppPay || !tonAddress) return;
+    if (!pendingGramPayRef.current || !gramOneTapPay || !tonAddress) return;
     pendingGramPayRef.current = false;
     void handleSendRef.current();
-  }, [gramMiniAppPay, tonAddress]);
+  }, [gramOneTapPay, tonAddress]);
 
   // Dismissing the connect modal must drop the armed auto-send and unstick
   // the Pay button. A close after a successful wallet selection keeps the
   // armed flag so the address effect above can send.
   useEffect(() => {
-    if (!gramMiniAppPay) return;
+    if (!gramOneTapPay) return;
 
     const onClosed = (closeReason?: string | null) => {
       if (!pendingGramPayRef.current) return;
@@ -194,7 +200,7 @@ export function WalletConnect({
       unsubModal?.();
       unsubSingle?.();
     };
-  }, [gramMiniAppPay, tonConnectUI]);
+  }, [gramOneTapPay, tonConnectUI]);
 
   // Check extension availability
   const hasEvmWallet = isEvm && isEvmAvailable();
@@ -262,11 +268,31 @@ export function WalletConnect({
   async function openGramConnectModal() {
     // Telegram Money in TON Connect is mainnet (-239) only. Testnet QA
     // (`?test=true`, chain=ton_testnet) must keep the standard wallet list.
-    if (chain !== "ton_testnet" && typeof tonConnectUI.openSingleWalletModal === "function") {
+    // Outside Telegram, open the standard TON Connect list.
+    if (
+      inTelegramMiniApp &&
+      chain !== "ton_testnet" &&
+      typeof tonConnectUI.openSingleWalletModal === "function"
+    ) {
       await tonConnectUI.openSingleWalletModal("telegram");
       return;
     }
     await tonConnectUI.openModal();
+  }
+
+  async function handleOtherTonWallet() {
+    onPaymentInitiated?.();
+    pendingGramPayRef.current = true;
+    setSending(true);
+    try {
+      await tonConnectUI.openModal();
+    } catch (err) {
+      recoverFromCancelledGramPay();
+      const message = friendlyError(err);
+      if (!isWalletCancellation(message) && !(err instanceof Error && isWalletCancellation(err.message))) {
+        onStatus("error", message);
+      }
+    }
   }
 
   async function handleTelegramMoneyPay() {
@@ -286,7 +312,11 @@ export function WalletConnect({
       await openGramConnectModal();
     } catch (err) {
       recoverFromCancelledGramPay();
-      onStatus("error", friendlyError(err));
+      const message = friendlyError(err);
+      if (isGram && (isWalletCancellation(message) || (err instanceof Error && isWalletCancellation(err.message)))) {
+        return;
+      }
+      onStatus("error", message);
     }
   }
 
@@ -330,7 +360,11 @@ export function WalletConnect({
 
       onTxSent(txHash);
     } catch (err) {
-      onStatus("error", friendlyError(err));
+      const message = friendlyError(err);
+      if (isGram && (isWalletCancellation(message) || (err instanceof Error && isWalletCancellation(err.message)))) {
+        return;
+      }
+      onStatus("error", message);
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -344,8 +378,8 @@ export function WalletConnect({
 
   return (
     <div className="space-y-3">
-      {/* Mini App Gram: one primary CTA owns connect-then-send. */}
-      {gramMiniAppPay && (
+      {/* Gram: one primary CTA owns connect-then-send in Mini App and browser. */}
+      {gramOneTapPay && (
         <>
           {connectedAddress && (
             <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/5 px-3 py-2">
@@ -370,14 +404,26 @@ export function WalletConnect({
                 Sending...
               </span>
             ) : (
-              "Pay with Telegram Money"
+              gramPayLabel
             )}
           </button>
+          {inTelegramMiniApp && gramQuoteReady && (
+            <button
+              type="button"
+              onClick={() => {
+                void handleOtherTonWallet();
+              }}
+              disabled={payDisabled}
+              className="w-full text-center text-xs text-muted underline hover:text-foreground"
+            >
+              Other TON wallet
+            </button>
+          )}
         </>
       )}
 
       {/* Connect button — always shown */}
-      {!gramMiniAppPay && !connectedAddress && (
+      {!gramOneTapPay && !connectedAddress && (
         <>
           {showInjectedButton && (
             <button
@@ -432,7 +478,7 @@ export function WalletConnect({
       )}
 
       {/* Connected state */}
-      {!gramMiniAppPay && connectedAddress && (
+      {!gramOneTapPay && connectedAddress && (
         <>
           <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/5 px-3 py-2">
             <div className="h-2 w-2 rounded-full bg-success" />

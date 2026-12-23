@@ -37,12 +37,14 @@ describe("TonConnect manifest URL", () => {
       iconUrl: string;
       termsOfUseUrl: string;
       privacyPolicyUrl: string;
+      name: string;
     };
     expect(manifest.url).toBe("https://pay.agentlabs.cc");
     expect(manifest.iconUrl).toBe("https://pay.agentlabs.cc/globe.svg");
     expect(manifest.termsOfUseUrl).toBe("https://pay.agentlabs.cc");
     expect(manifest.privacyPolicyUrl).toBe("https://pay.agentlabs.cc");
     expect(raw).not.toContain("pay.oclawbox.com");
+    expect(manifest).toMatchObject({ name: "AgentLabs Pay" });
   });
 
   it("derives the manifest URL from the current origin", () => {
