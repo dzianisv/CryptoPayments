@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { fetchConfig, fetchGramQuote, locateGramTransfer, submitPayment } from "@/lib/api";
+import { fetchConfig, fetchGramQuote, locateGramTransfer, submitPayment, PaymentApiError } from "@/lib/api";
 import {
   type AppConfig,
   type ChainId,
@@ -17,38 +17,21 @@ import { AmountDisplay } from "@/components/amount-display";
 import { WalletConnect } from "@/components/wallet-connect";
 import { StatusMessage, type StatusType } from "@/components/status-message";
 import { GramFallback } from "@/components/gram-fallback";
+import { bootTelegramMiniApp, isTelegramMiniApp } from "@/lib/telegram";
+import { isPendingPaymentResult, isWalletCancellation, mapPayerError } from "@/lib/payer-errors";
 
-// Telegram WebApp types
-declare global {
-  interface Window {
-    Telegram?: {
-      WebApp?: {
-        ready: () => void;
-        expand: () => void;
-        close: () => void;
-        initData: string;
-        initDataUnsafe?: {
-          user?: { id: number; first_name?: string };
-          start_param?: string;
-        };
-        themeParams?: Record<string, string>;
-        onEvent?: (event: string, handler: () => void) => void;
-        offEvent?: (event: string, handler: () => void) => void;
-      };
-    };
-  }
-}
+const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 3 * 60 * 1000;
 
-function isTelegramMiniApp(): boolean {
-  return typeof window !== "undefined" && Boolean(window.Telegram?.WebApp?.initData);
+function planLabel(plan: string, topup: string): string {
+  if (topup) return `${topup.charAt(0).toUpperCase() + topup.slice(1)} top-up`;
+  return `${plan.charAt(0).toUpperCase() + plan.slice(1)} plan`;
 }
 
 export default function PayPage() {
-  // Config from API
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Payment params (from URL query or Telegram start_param)
   const [plan, setPlan] = useState("starter");
   const [topup, setTopup] = useState("");
   const [uid, setUid] = useState("");
@@ -62,24 +45,27 @@ export default function PayPage() {
   const [intentExp, setIntentExp] = useState("");
   const [intentSig, setIntentSig] = useState("");
   const [initData, setInitData] = useState("");
-  const [userName, setUserName] = useState("");
 
-  // Selection state
   const [selectedChain, setSelectedChain] = useState<ChainId>("base");
   const [selectedToken, setSelectedToken] = useState<TokenId>("usdc");
+  const [gramLocked, setGramLocked] = useState(false);
 
-  // Testnet visibility (show only when ?test=true)
   const [showTestnets, setShowTestnets] = useState(false);
 
-  // Payment state
   const [status, setStatus] = useState<{ type: StatusType; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [verifiedAmount, setVerifiedAmount] = useState<number | null>(null);
   const [gramQuote, setGramQuote] = useState<GramQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteRefreshKey, setQuoteRefreshKey] = useState(0);
   const [locating, setLocating] = useState(false);
   const [quoteExpired, setQuoteExpired] = useState(false);
   const [manualPayOpen, setManualPayOpen] = useState(false);
   const [paymentInitiated, setPaymentInitiated] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const lastTxHashRef = useRef<string | null>(null);
+  const confirmingRef = useRef(false);
   const locateStateRef = useRef({
     selectedToken,
     gramQuote,
@@ -87,6 +73,7 @@ export default function PayPage() {
     submitting,
     locating,
     paymentInitiated,
+    confirming,
   });
   locateStateRef.current = {
     selectedToken,
@@ -95,21 +82,24 @@ export default function PayPage() {
     submitting,
     locating,
     paymentInitiated,
+    confirming,
   };
 
-  // Parse URL params and Telegram data on mount
+  const gramMode = selectedToken === "gram" || gramLocked;
+  const inTelegramMiniApp = isTelegramMiniApp();
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const tg = window.Telegram?.WebApp;
+    const webApp = bootTelegramMiniApp();
+    const tg = webApp ?? window.Telegram?.WebApp;
 
-    // Enable testnets if ?test=true
     setShowTestnets(params.get("test") === "true");
 
     let pUid = params.get("uid") || "";
     let pPlan = params.get("plan") || "starter";
     const pTopup = params.get("topup") || "";
     let pIdType = (params.get("idtype") || "tg") as "tg" | "email";
-    let pCallback = params.get("callback") || "";
+    const pCallback = params.get("callback") || "";
     const pTenantType = params.get("tenantType") || params.get("tenant") || "";
     const pVmProvider = params.get("vmp") || params.get("vmProvider") || "";
     const pHostType = params.get("hostType") || "";
@@ -117,19 +107,14 @@ export default function PayPage() {
     const pAmountUsd = params.get("amountUsd") || "";
     const pExp = params.get("exp") || "";
     const pSig = params.get("sig") || "";
-    let pName = "";
 
     if (tg) {
-      tg.ready();
-      tg.expand();
       setInitData(tg.initData || "");
       if (tg.initDataUnsafe?.user) {
         const user = tg.initDataUnsafe.user;
         if (!pUid) pUid = String(user.id);
         pIdType = "tg";
-        pName = user.first_name || "";
       }
-      // Parse start_param: "plan_uid"
       const startParam = tg.initDataUnsafe?.start_param;
       if (startParam && !params.get("uid")) {
         const parts = startParam.split("_");
@@ -152,9 +137,12 @@ export default function PayPage() {
     setAmountUsd(pAmountUsd);
     setIntentExp(pExp);
     setIntentSig(pSig);
-    setUserName(pName || (pIdType === "tg" ? `User ${pUid}` : pUid));
 
-    // Fetch config, then apply optional chain/token query hints against it.
+    const requestedGram =
+      (params.get("token") || "").trim().toLowerCase() === "gram" &&
+      ["ton", "ton_testnet"].includes((params.get("chain") || "").trim().toLowerCase());
+    if (requestedGram) setGramLocked(true);
+
     fetchConfig()
       .then((cfg) => {
         setConfig(cfg);
@@ -167,30 +155,33 @@ export default function PayPage() {
         setSelectedChain(selection.chain);
         setSelectedToken(selection.token);
         setShowTestnets(selection.showTestnets);
+        if (selection.token === "gram") setGramLocked(true);
       })
       .catch(() => setStatus({ type: "error", message: "Failed to load payment configuration" }))
       .finally(() => setLoading(false));
   }, []);
 
-  // Get price for current plan.
-  // Invariant: never quote or collect a price that did not come from the
-  // backend config or the signed amount intent — a missing price fails
-  // visibly (this exact chain rendered a stale $10 for byok from the
-  // retired Supabase config).
+  useEffect(() => {
+    document.title = gramMode ? "Pay with Telegram Money" : "Pay — AgentLabs";
+  }, [gramMode]);
+
+  useEffect(() => {
+    const back = window.Telegram?.WebApp?.BackButton;
+    if (!inTelegramMiniApp || !back) return;
+    const onBack = () => window.Telegram?.WebApp?.close();
+    back.show();
+    back.onClick(onBack);
+    return () => {
+      back.offClick(onBack);
+      back.hide();
+    };
+  }, [inTelegramMiniApp]);
+
   const price = amountUsd ? Number(amountUsd) : config?.prices[plan];
-
-  // Filter chains — hide testnets unless ?test=true
   const visibleChains = showTestnets ? CHAINS : CHAINS.filter((c) => !c.testnet);
-
-  // Get wallet address for current chain
   const walletAddress = config?.wallets[selectedChain] ?? "";
-
-  // Get token contract address
   const tokenAddress = config?.tokens[selectedChain]?.[selectedToken] ?? "";
   const visibleTokens = useMemo(() => tokensForChain(selectedChain), [selectedChain]);
-  // HMAC verification covers these signed checkout fields. Quote, locate, and
-  // payment must all forward them; omitting tenantType outside Telegram Mini
-  // App initData makes the Gram browser link fail with 401.
   const checkoutAuth = {
     tenantType: tenantType || undefined,
     vmProvider: vmProvider || undefined,
@@ -207,12 +198,21 @@ export default function PayPage() {
     }
   }, [selectedChain, selectedToken, visibleTokens]);
 
+  const refreshGramQuote = useCallback(() => {
+    setGramQuote(null);
+    setQuoteExpired(false);
+    setStatus(null);
+    setQuoteRefreshKey((key) => key + 1);
+  }, []);
+
   useEffect(() => {
     if (selectedToken !== "gram" || !uid || !config) {
       setGramQuote(null);
+      setQuoteLoading(false);
       return;
     }
     let cancelled = false;
+    setQuoteLoading(true);
     fetchGramQuote({
       chainId: selectedChain,
       token: "gram",
@@ -225,21 +225,27 @@ export default function PayPage() {
       ...checkoutAuth,
     })
       .then((quote) => {
-        if (!cancelled) setGramQuote(quote);
+        if (!cancelled) {
+          setGramQuote(quote);
+          setQuoteExpired(false);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
           setGramQuote(null);
           setStatus({
             type: "error",
-            message: err instanceof Error ? err.message : "Failed to lock Gram quote",
+            message: mapPayerError(err instanceof Error ? err.message : "Failed to lock Gram quote"),
           });
         }
+      })
+      .finally(() => {
+        if (!cancelled) setQuoteLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig]);
+  }, [selectedToken, selectedChain, uid, config, idType, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig, quoteRefreshKey]);
 
   useEffect(() => {
     if (!gramQuote?.expiresAt) {
@@ -259,20 +265,173 @@ export default function PayPage() {
     setPaymentInitiated(false);
   }, [selectedChain, selectedToken]);
 
-  // Handle wallet transaction completion
+  const paymentBody = useCallback(
+    (hash: string) => ({
+      txHash: hash.trim(),
+      chainId: selectedChain,
+      token: selectedToken,
+      idType,
+      uid,
+      plan: topup ? undefined : plan,
+      topup: topup || undefined,
+      tenantType: tenantType || undefined,
+      vmProvider: vmProvider || undefined,
+      hostType: hostType || undefined,
+      deploymentType: deploymentType || undefined,
+      amountUsd: amountUsd || undefined,
+      callbackUrl: callbackUrl || undefined,
+      initData: initData || undefined,
+      exp: intentExp || undefined,
+      sig: intentSig || undefined,
+      quoteId: selectedToken === "gram" ? gramQuote?.quoteId : undefined,
+    }),
+    [selectedChain, selectedToken, idType, uid, plan, topup, tenantType, vmProvider, hostType, deploymentType, amountUsd, callbackUrl, initData, intentExp, intentSig, gramQuote],
+  );
+
+  const locateBody = useCallback(() => {
+    if (!gramQuote) return null;
+    return {
+      quoteId: gramQuote.quoteId,
+      chainId: selectedChain,
+      idType,
+      uid,
+      plan: topup ? undefined : plan,
+      topup: topup || undefined,
+      amountUsd: amountUsd || undefined,
+      callbackUrl: callbackUrl || undefined,
+      ...checkoutAuth,
+    };
+  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig]);
+
+  const markVerified = useCallback(
+    (amount: number) => {
+      setVerifiedAmount(amount);
+      setVerified(true);
+      setConfirming(false);
+      confirmingRef.current = false;
+      setStatus(null);
+    },
+    [],
+  );
+
+  const startConfirming = useCallback((hash?: string) => {
+    if (hash) lastTxHashRef.current = hash;
+    confirmingRef.current = true;
+    setConfirming(true);
+    setStatus(null);
+  }, []);
+
+  const checkGramOnce = useCallback(async (): Promise<"verified" | "pending" | "failed"> => {
+    let hash = lastTxHashRef.current;
+    if (!hash) {
+      const body = locateBody();
+      if (!body) return "pending";
+      try {
+        const found = await locateGramTransfer(body);
+        hash = found.txHash;
+        lastTxHashRef.current = hash;
+      } catch (err) {
+        if (err instanceof PaymentApiError && err.pending) return "pending";
+        throw err;
+      }
+    }
+
+    const result = await submitPayment(paymentBody(hash));
+    if (result.payment?.status === "verified") {
+      markVerified(result.payment.amount_usd);
+      return "verified";
+    }
+    if (isPendingPaymentResult(result) || result.payment?.status === "pending") {
+      return "pending";
+    }
+    if (result.payment?.status === "failed") {
+      setConfirming(false);
+      confirmingRef.current = false;
+      setStatus({
+        type: "error",
+        message: mapPayerError(result.error || "Verification failed"),
+      });
+      return "failed";
+    }
+    return "pending";
+  }, [locateBody, paymentBody, markVerified]);
+
+  useEffect(() => {
+    if (!confirming || verified) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+
+    const tick = async () => {
+      if (cancelled || !confirmingRef.current) return;
+      try {
+        const outcome = await checkGramOnce();
+        if (cancelled) return;
+        if (outcome !== "pending") return;
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof PaymentApiError && (err.pending || err.status === 202)) {
+          // keep polling
+        } else if (Date.now() - started < POLL_TIMEOUT_MS) {
+          // stay calm while confirming unless the quote is gone
+          const message = err instanceof Error ? err.message : "";
+          if (message.includes("already processed") || message.includes("link expired")) {
+            setConfirming(false);
+            confirmingRef.current = false;
+            setStatus({ type: "error", message });
+            return;
+          }
+        } else {
+          setConfirming(false);
+          confirmingRef.current = false;
+          setStatus({
+            type: "error",
+            message: "We could not confirm this payment yet. Return to the bot and tap Pay again.",
+          });
+          return;
+        }
+      }
+      if (Date.now() - started >= POLL_TIMEOUT_MS) {
+        setConfirming(false);
+        confirmingRef.current = false;
+        setStatus({
+          type: "error",
+          message: "We could not confirm this payment yet. Return to the bot and tap Pay again.",
+        });
+        return;
+      }
+      timer = setTimeout(() => {
+        void tick();
+      }, POLL_INTERVAL_MS);
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [confirming, verified, checkGramOnce]);
+
   const handleTxSent = useCallback(
     async (hash: string) => {
+      if (selectedToken === "gram") {
+        lastTxHashRef.current = hash;
+        startConfirming(hash);
+        return;
+      }
       setStatus({ type: "pending", message: "Transaction sent. Verifying on-chain..." });
       await doSubmit(hash);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedChain, selectedToken, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, deploymentType, amountUsd, intentExp, intentSig, gramQuote],
+    [selectedToken, startConfirming, selectedChain, idType, uid, plan, topup, callbackUrl, initData, tenantType, vmProvider, hostType, deploymentType, amountUsd, intentExp, intentSig, gramQuote],
   );
 
   const locateAndSubmitGram = useCallback(async () => {
     const quote = gramQuote;
     if (!quote) return;
     setLocating(true);
+    setPaymentInitiated(true);
+    startConfirming();
     try {
       const found = await locateGramTransfer({
         quoteId: quote.quoteId,
@@ -285,20 +444,21 @@ export default function PayPage() {
         callbackUrl: callbackUrl || undefined,
         ...checkoutAuth,
       });
-      await doSubmit(found.txHash);
+      lastTxHashRef.current = found.txHash;
     } catch (err) {
-      setStatus({
-        type: "error",
-        message: err instanceof Error ? err.message : "Transfer not found yet",
-      });
+      if (!(err instanceof PaymentApiError && err.pending)) {
+        const message = err instanceof Error ? err.message : "";
+        if (message.includes("already processed") || message.includes("link expired")) {
+          setConfirming(false);
+          confirmingRef.current = false;
+          setStatus({ type: "error", message: mapPayerError(message) });
+        }
+      }
     } finally {
       setLocating(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig]);
+  }, [gramQuote, selectedChain, idType, uid, plan, topup, amountUsd, callbackUrl, tenantType, vmProvider, hostType, deploymentType, initData, intentExp, intentSig, startConfirming]);
 
-  // Returning to the Mini App after Telegram Money / a TON wallet should
-  // look up the transfer, but only after the customer started paying.
   useEffect(() => {
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.onEvent) return;
@@ -324,7 +484,6 @@ export default function PayPage() {
     };
   }, [locateAndSubmitGram]);
 
-  // Submit payment for verification
   async function doSubmit(hash: string) {
     if (!hash.trim()) {
       setStatus({ type: "error", message: "No transaction hash provided" });
@@ -334,25 +493,7 @@ export default function PayPage() {
     setStatus({ type: "pending", message: "Verifying transaction on-chain..." });
 
     try {
-      const result = await submitPayment({
-        txHash: hash.trim(),
-        chainId: selectedChain,
-        token: selectedToken,
-        idType,
-        uid,
-        plan: topup ? undefined : plan,
-        topup: topup || undefined,
-        tenantType: tenantType || undefined,
-        vmProvider: vmProvider || undefined,
-        hostType: hostType || undefined,
-        deploymentType: deploymentType || undefined,
-        amountUsd: amountUsd || undefined,
-        callbackUrl: callbackUrl || undefined,
-        initData: initData || undefined,
-        exp: intentExp || undefined,
-        sig: intentSig || undefined,
-        quoteId: selectedToken === "gram" ? gramQuote?.quoteId : undefined,
-      });
+      const result = await submitPayment(paymentBody(hash));
 
       if (result.payment?.status === "verified") {
         const p = result.payment;
@@ -364,30 +505,24 @@ export default function PayPage() {
           message: `Payment verified! ${planName ? `${planName} plan — ` : ""}$${p.amount_usd.toFixed(2)} ${p.token.toUpperCase()}`,
         });
         setVerified(true);
-
-        // Auto-close Telegram Mini App after 3s
-        if (window.Telegram?.WebApp) {
-          setTimeout(() => window.Telegram?.WebApp?.close(), 3000);
-        }
       } else {
         setStatus({
           type: "error",
-          message: result.error || "Verification failed. Check the hash and try again.",
+          message: mapPayerError(result.error || "Verification failed. Check the hash and try again."),
         });
       }
     } catch (err) {
       setStatus({
         type: "error",
-        message: err instanceof Error ? err.message : "Verification failed",
+        message: mapPayerError(err instanceof Error ? err.message : "Verification failed"),
       });
     } finally {
       setSubmitting(false);
     }
   }
 
-  const inTelegramMiniApp = isTelegramMiniApp();
   const gramPayDisabled =
-    verified || submitting || (selectedToken === "gram" && (!gramQuote || quoteExpired));
+    verified || submitting || confirming || (selectedToken === "gram" && (!gramQuote || quoteExpired || quoteLoading));
 
   if (loading) {
     return (
@@ -401,9 +536,9 @@ export default function PayPage() {
     return (
       <div className="flex min-h-screen items-center justify-center p-4">
         <div className="rounded-xl border border-border bg-surface p-6 text-center max-w-sm">
-          <h1 className="text-lg font-semibold mb-2">No user identified</h1>
+          <h1 className="text-lg font-semibold mb-2">Pay with Telegram Money</h1>
           <p className="text-sm text-muted">
-            Open this page from the Telegram bot or use a payment link with your user ID.
+            Open this payment link from your Telegram bot to finish checking out.
           </p>
         </div>
       </div>
@@ -436,112 +571,154 @@ export default function PayPage() {
     );
   }
 
+  if (verified && gramMode) {
+    const paid = verifiedAmount ?? price;
+    return (
+      <main className="min-h-screen p-4 pb-20">
+        <div className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-success/15 text-2xl text-success">
+            ✓
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight">Paid ${paid.toFixed(2)}</h1>
+          <p className="mt-2 text-sm text-muted">{planLabel(plan, topup)}</p>
+          {inTelegramMiniApp ? (
+            <button
+              type="button"
+              onClick={() => window.Telegram?.WebApp?.close()}
+              className="mt-8 w-full max-w-xs rounded-lg bg-[#0098ea] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0088d0]"
+            >
+              Return to Telegram
+            </button>
+          ) : (
+            <p className="mt-6 max-w-sm text-sm text-muted">
+              You can return to Telegram — your confirmation message is on its way.
+            </p>
+          )}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen p-4 pb-20">
       <div className="mx-auto max-w-lg">
-        {/* Header */}
         <div className="mb-6">
-          <h1 className="text-xl font-semibold tracking-tight">Pay with Crypto</h1>
-          <p className="mt-1 text-sm text-muted">
-            {userName} — {topup ? `${topup.charAt(0).toUpperCase() + topup.slice(1)} top-up` : `${plan.charAt(0).toUpperCase() + plan.slice(1)} plan`}
-          </p>
+          <h1 className="text-xl font-semibold tracking-tight">
+            {gramMode ? "Pay with Telegram Money" : "Pay with Crypto"}
+          </h1>
+          <p className="mt-1 text-sm text-muted">{planLabel(plan, topup)}</p>
         </div>
 
-        {/* Amount */}
         <AmountDisplay
           amount={price}
           token={selectedToken}
           chain={selectedChain}
           gramAmount={gramQuote?.gramAmount}
           quoteExpiresAt={gramQuote?.expiresAt}
+          quoteLoading={quoteLoading}
         />
 
-        {/* Step 1: Chain */}
-        <section className="mt-6">
-          <StepHeader step={1} title="Select network" />
-          <ChainSelector
-            chains={visibleChains}
-            selected={selectedChain}
-            onSelect={setSelectedChain}
-            disabled={verified}
-          />
-        </section>
+        {!gramMode && (
+          <>
+            <section className="mt-6">
+              <StepHeader step={1} title="Select network" />
+              <ChainSelector
+                chains={visibleChains}
+                selected={selectedChain}
+                onSelect={setSelectedChain}
+                disabled={verified}
+              />
+            </section>
 
-        {/* Step 2: Token */}
-        <section className="mt-4">
-          <StepHeader step={2} title="Select token" />
-          <TokenSelector
-            tokens={visibleTokens}
-            selected={selectedToken}
-            onSelect={setSelectedToken}
-            disabled={verified}
-            disabledTokens={
-              selectedToken !== "gram" && tokenAddress === "0x" ? [selectedToken] : []
-            }
-          />
-        </section>
+            <section className="mt-4">
+              <StepHeader step={2} title="Select token" />
+              <TokenSelector
+                tokens={visibleTokens}
+                selected={selectedToken}
+                onSelect={setSelectedToken}
+                disabled={verified}
+                disabledTokens={tokenAddress === "0x" ? [selectedToken] : []}
+              />
+            </section>
+          </>
+        )}
 
-        {/* Step 3: Pay */}
         <section className="mt-4">
-          <StepHeader step={3} title="Send payment" />
-          <div className="rounded-xl border border-border bg-surface p-4">
-            {/* Wallet connect + send */}
-            <WalletConnect
-              chain={selectedChain}
-              token={selectedToken}
-              tokenAddress={tokenAddress}
-              walletAddress={selectedToken === "gram" ? (gramQuote?.wallet || walletAddress) : walletAddress}
-              amount={price}
-              onTxSent={handleTxSent}
-              disabled={gramPayDisabled}
-              onStatus={(type, msg) => setStatus({ type, message: msg })}
-              gramNanograms={gramQuote?.nanograms}
-              gramComment={gramQuote?.comment}
-              gramAmount={gramQuote?.gramAmount}
-              onPaymentInitiated={() => setPaymentInitiated(true)}
-            />
-            {selectedToken === "gram" && gramQuote && (
+          {!gramMode && <StepHeader step={3} title="Send payment" />}
+          <div className={gramMode ? "" : "rounded-xl border border-border bg-surface p-4"}>
+            {gramMode && confirming ? (
+              <div className="rounded-xl border border-border bg-surface p-6 text-center">
+                <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-accent" />
+                <p className="mt-4 text-sm font-medium">Confirming your payment…</p>
+                <p className="mt-1 text-xs text-muted">This usually takes a few seconds.</p>
+              </div>
+            ) : gramMode && quoteExpired ? (
+              <div className="rounded-xl border border-border bg-surface p-6 text-center">
+                <p className="text-sm font-medium">Price expired</p>
+                <button
+                  type="button"
+                  onClick={refreshGramQuote}
+                  className="mt-4 w-full rounded-lg bg-[#0098ea] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0088d0]"
+                >
+                  Refresh price
+                </button>
+              </div>
+            ) : gramMode && !gramQuote && !quoteLoading ? null : (
               <>
-                {inTelegramMiniApp && (
-                  <button
-                    type="button"
-                    aria-expanded={manualPayOpen}
-                    onClick={() => setManualPayOpen((open) => !open)}
-                    className="mt-3 w-full text-center text-xs text-muted underline hover:text-foreground"
-                  >
-                    Pay manually
-                  </button>
-                )}
-                {(!inTelegramMiniApp || manualPayOpen) && (
-                  <GramFallback
-                    walletAddress={gramQuote.wallet}
-                    nanograms={gramQuote.nanograms}
-                    comment={gramQuote.comment}
-                    gramAmount={gramQuote.gramAmount}
-                    disabled={verified || submitting}
-                    locating={locating}
-                    onInitiate={() => setPaymentInitiated(true)}
-                    onPaid={() => {
-                      void locateAndSubmitGram();
-                    }}
-                  />
+                <WalletConnect
+                  chain={selectedChain}
+                  token={selectedToken}
+                  tokenAddress={tokenAddress}
+                  walletAddress={selectedToken === "gram" ? (gramQuote?.wallet || walletAddress) : walletAddress}
+                  amount={price}
+                  onTxSent={handleTxSent}
+                  disabled={gramPayDisabled}
+                  onStatus={(type, msg) => {
+                    if (isWalletCancellation(msg)) return;
+                    setStatus({ type, message: mapPayerError(msg) });
+                  }}
+                  gramNanograms={gramQuote?.nanograms}
+                  gramComment={gramQuote?.comment}
+                  gramAmount={gramQuote?.gramAmount}
+                  gramQuoteLoading={quoteLoading}
+                  onPaymentInitiated={() => setPaymentInitiated(true)}
+                />
+                {selectedToken === "gram" && gramQuote && !quoteExpired && (
+                  <>
+                    <button
+                      type="button"
+                      aria-expanded={manualPayOpen}
+                      onClick={() => setManualPayOpen((open) => !open)}
+                      className="mt-3 w-full text-center text-xs text-muted underline hover:text-foreground"
+                    >
+                      Pay another way
+                    </button>
+                    {manualPayOpen && (
+                      <GramFallback
+                        walletAddress={gramQuote.wallet}
+                        nanograms={gramQuote.nanograms}
+                        comment={gramQuote.comment}
+                        gramAmount={gramQuote.gramAmount}
+                        disabled={verified || submitting || confirming}
+                        locating={locating || confirming}
+                        onInitiate={() => setPaymentInitiated(true)}
+                        onPaid={() => {
+                          void locateAndSubmitGram();
+                        }}
+                      />
+                    )}
+                  </>
                 )}
               </>
             )}
           </div>
         </section>
 
-        {/* Status */}
-        {status && (
+        {status && !confirming && (
           <div className="mt-4">
             <StatusMessage type={status.type} message={status.message} />
           </div>
         )}
-
-        {/* Footer */}
-        <p className="mt-8 text-center text-xs text-muted/50">
-          Powered by OpenClaw
-        </p>
       </div>
     </main>
   );

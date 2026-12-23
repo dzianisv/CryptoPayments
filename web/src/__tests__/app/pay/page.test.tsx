@@ -159,7 +159,7 @@ describe("PayPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Pay with Crypto")).toBeInTheDocument();
     });
-    expect(screen.getByText(/User 12345/)).toBeInTheDocument();
+    expect(screen.queryByText(/User 12345/)).not.toBeInTheDocument();
     expect(screen.getByText(/Starter plan/)).toBeInTheDocument();
   });
 
@@ -171,11 +171,11 @@ describe("PayPage", () => {
     });
   });
 
-  it("shows 'No user identified' when uid is missing", async () => {
+  it("asks the payer to open the payment link from Telegram when uid is missing", async () => {
     setUrlParams({});
     render(<PayPage />);
     await waitFor(() => {
-      expect(screen.getByText("No user identified")).toBeInTheDocument();
+      expect(screen.getByText("Open this payment link from your Telegram bot to finish checking out.")).toBeInTheDocument();
     });
   });
 
@@ -258,14 +258,15 @@ describe("PayPage", () => {
     expect(screen.getByText("USDT on Base")).toBeInTheDocument();
   });
 
-  it("shows footer", async () => {
+  it("does not show OpenClaw footer branding", async () => {
     render(<PayPage />);
     await waitFor(() => {
-      expect(screen.getByText("Powered by OpenClaw")).toBeInTheDocument();
+      expect(screen.getByText("Pay with Crypto")).toBeInTheDocument();
     });
+    expect(screen.queryByText("Powered by OpenClaw")).not.toBeInTheDocument();
   });
 
-  it("preselects TON and Gram from chain=ton&token=gram and shows Connect TON Wallet", async () => {
+  it("preselects TON and Gram from chain=ton&token=gram and hides network/token pickers", async () => {
     setUrlParams({
       uid: "12345",
       plan: "starter",
@@ -277,21 +278,21 @@ describe("PayPage", () => {
     });
     render(<PayPage />);
     await waitFor(() => {
-      expect(screen.getByText("Gram on TON")).toBeInTheDocument();
+      expect(screen.getByText("Pay with Telegram Money")).toBeInTheDocument();
     });
-    expect(screen.getByText("Gram")).toBeInTheDocument();
-    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
-    expect(screen.getByText("TON").closest("button")!.className).toContain("border-accent");
-    expect(screen.getByText("Gram").closest("button")!.className).toContain("border-accent");
+    expect(screen.queryByText("Select network")).not.toBeInTheDocument();
+    expect(screen.queryByText("Select token")).not.toBeInTheDocument();
+    expect(screen.queryByText("Base")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" })).toBeInTheDocument();
   });
 
   it("matches chain and token query params case-insensitively", async () => {
     setUrlParams({ uid: "12345", plan: "starter", idtype: "tg", chain: "TON", token: "GRAM" });
     render(<PayPage />);
     await waitFor(() => {
-      expect(screen.getByText("Gram on TON")).toBeInTheDocument();
+      expect(screen.getByText("Pay with Telegram Money")).toBeInTheDocument();
     });
-    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" })).toBeInTheDocument();
   });
 
   it("falls back to Base USDC when chain and token query params are unknown", async () => {
@@ -308,10 +309,10 @@ describe("PayPage", () => {
     setUrlParams({ uid: "12345", plan: "starter", idtype: "tg", chain: "ton_testnet", token: "gram" });
     render(<PayPage />);
     await waitFor(() => {
-      expect(screen.getByText("Gram on TON Testnet")).toBeInTheDocument();
+      expect(screen.getByText("Pay with Telegram Money")).toBeInTheDocument();
     });
-    expect(screen.getByText("TON Testnet")).toBeInTheDocument();
-    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
+    expect(screen.queryByText("Select network")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" })).toBeInTheDocument();
   });
 
   it("parses Telegram start_param for plan and uid", async () => {
@@ -333,7 +334,7 @@ describe("PayPage", () => {
     await waitFor(() => {
       expect(screen.getByText("$25.00")).toBeInTheDocument();
     });
-    expect(screen.getByText(/Alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/Alice/)).not.toBeInTheDocument();
     expect(screen.getByText(/Pro plan/)).toBeInTheDocument();
   });
 
@@ -342,34 +343,33 @@ describe("PayPage", () => {
     gramPayParams();
     render(<PayPage />);
 
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pay manually" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Pay another way" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("I've paid")).not.toBeInTheDocument();
     expect(screen.queryByText("Open in TON wallet")).not.toBeInTheDocument();
   });
 
-  it("renders Gram fallback expanded outside Telegram", async () => {
+  it("collapses Gram fallback outside Telegram too", async () => {
     gramPayParams();
     render(<PayPage />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
-    });
-    expect(await screen.findByText("I've paid")).toBeInTheDocument();
-    expect(screen.getByText("Open in TON wallet")).toBeInTheDocument();
-    expect(screen.queryByText("Pay manually")).not.toBeInTheDocument();
-    expect(screen.queryByText("Pay with Telegram Money")).not.toBeInTheDocument();
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
+    await waitFor(() => expect(payButton).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Pay another way" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("I've paid")).not.toBeInTheDocument();
+    expect(screen.queryByText("Open in TON wallet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
   });
 
-  it("expands Gram fallback when Pay manually is clicked", async () => {
+  it("expands Gram fallback when Pay another way is clicked", async () => {
     const user = userEvent.setup();
     enableTelegramMiniApp();
     gramPayParams();
     render(<PayPage />);
 
-    const toggle = await screen.findByRole("button", { name: "Pay manually" });
+    const toggle = await screen.findByRole("button", { name: "Pay another way" });
     expect(screen.queryByText("I've paid")).not.toBeInTheDocument();
 
     await user.click(toggle);
@@ -377,6 +377,8 @@ describe("PayPage", () => {
     expect(screen.getByText("I've paid")).toBeInTheDocument();
     expect(screen.getByText("Open in TON wallet")).toBeInTheDocument();
     expect(screen.getByText("pi_gram_quote")).toBeInTheDocument();
+    expect(screen.getAllByText(/6.67 GRAM|6.666666667 GRAM/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nanograms/i)).not.toBeInTheDocument();
   });
 
   it("sends the Gram BOC and submits it after Pay with Telegram Money", async () => {
@@ -398,7 +400,7 @@ describe("PayPage", () => {
     });
 
     render(<PayPage />);
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     await user.click(payButton);
 
@@ -426,20 +428,21 @@ describe("PayPage", () => {
     });
   });
 
-  it("disables Pay with Telegram Money while the Gram quote is missing", async () => {
+  it("shows Getting price while the Gram quote is loading", async () => {
     enableTelegramMiniApp();
     gramPayParams();
     vi.mocked(fetchGramQuote).mockReturnValue(new Promise(() => {}));
     render(<PayPage />);
 
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Getting price…" });
     expect(payButton).toBeDisabled();
   });
 
-  it("disables Pay with Telegram Money when the Gram quote is expired", async () => {
+  it("shows Price expired and Refresh price when the Gram quote is expired", async () => {
+    const user = userEvent.setup();
     enableTelegramMiniApp();
     gramPayParams();
-    vi.mocked(fetchGramQuote).mockResolvedValue({
+    vi.mocked(fetchGramQuote).mockResolvedValueOnce({
       quoteId: "pi_gram_quote",
       chainId: "ton",
       token: "gram",
@@ -456,8 +459,25 @@ describe("PayPage", () => {
     });
     render(<PayPage />);
 
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
-    await waitFor(() => expect(payButton).toBeDisabled());
+    expect((await screen.findAllByText("Price expired")).length).toBeGreaterThan(0);
+    const refresh = screen.getByRole("button", { name: "Refresh price" });
+    vi.mocked(fetchGramQuote).mockResolvedValueOnce({
+      quoteId: "pi_gram_quote_2",
+      chainId: "ton",
+      token: "gram",
+      amountUsd: 5,
+      gramUsdRate: 0.75,
+      rateSource: "coingecko:the-open-network",
+      nanograms: "6666666667",
+      gramAmount: "6.666666667",
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      expiresInSeconds: 1800,
+      wallet: "TONWallet456",
+      comment: "pi_gram_quote_2",
+      decimals: 9,
+    });
+    await user.click(refresh);
+    expect(await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" })).toBeEnabled();
   });
 
   it("wires returnStrategy back on TonConnectUIProvider", () => {
@@ -476,7 +496,7 @@ describe("PayPage", () => {
     gramPayParams();
     render(<PayPage />);
 
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     handlers.activated?.();
     expect(locateGramTransfer).not.toHaveBeenCalled();
@@ -507,7 +527,7 @@ describe("PayPage", () => {
     });
 
     const { unmount } = render(<PayPage />);
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     await user.click(payButton);
 
@@ -528,7 +548,7 @@ describe("PayPage", () => {
     gramPayParams({ chain: "ton_testnet", token: "gram", test: "true" });
     render(<PayPage />);
 
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     await user.click(payButton);
 
@@ -623,7 +643,7 @@ describe("PayPage", () => {
     });
 
     render(<PayPage />);
-    const payButton = await screen.findByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
     await waitFor(() => expect(payButton).toBeEnabled());
     await user.click(payButton);
 
@@ -681,6 +701,7 @@ describe("PayPage", () => {
     });
 
     render(<PayPage />);
+    await user.click(await screen.findByRole("button", { name: "Pay another way" }));
     const paid = await screen.findByText("I've paid");
     await user.click(paid);
 
@@ -698,5 +719,88 @@ describe("PayPage", () => {
       );
     });
     expect(vi.mocked(locateGramTransfer).mock.calls[0][0].initData).toBeUndefined();
+  });
+
+  it("treats HTTP 202 as pending, polls, then shows verified without flashing an error", async () => {
+    const user = userEvent.setup();
+    gramPayParams();
+    mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    mockSendTransaction.mockResolvedValue({ boc: "te6cckGramBoc" });
+    vi.mocked(submitPayment)
+      .mockResolvedValueOnce({
+        status: "pending",
+        payment: {
+          id: "pay_1",
+          status: "pending",
+          amount_usd: 5,
+          token: "gram",
+          chain_id: "ton",
+          plan_id: "starter",
+          tx_hash: "te6cckGramBoc",
+        },
+      })
+      .mockResolvedValueOnce({
+        payment: {
+          id: "pay_1",
+          status: "verified",
+          amount_usd: 5,
+          token: "gram",
+          chain_id: "ton",
+          plan_id: "starter",
+          tx_hash: "te6cckGramBoc",
+        },
+      });
+
+    render(<PayPage />);
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
+    await waitFor(() => expect(payButton).toBeEnabled());
+    await user.click(payButton);
+
+    expect(await screen.findByText("Confirming your payment…")).toBeInTheDocument();
+    expect(screen.queryByText(/Verification failed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Quote is no longer pending/i)).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText("Paid $5.00")).toBeInTheDocument();
+    }, { timeout: 5000 });
+    expect(screen.getByText("Starter plan")).toBeInTheDocument();
+    expect(screen.getByText(/You can return to Telegram/)).toBeInTheDocument();
+  });
+
+  it("maps an expired checkout signature to plain payer copy", async () => {
+    gramPayParams();
+    vi.mocked(fetchGramQuote).mockRejectedValue(new Error("Authentication required"));
+    render(<PayPage />);
+    expect(
+      await screen.findByText("This payment link expired. Return to the bot and tap Pay again."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Return to Telegram after a Mini App payment succeeds", async () => {
+    const user = userEvent.setup();
+    enableTelegramMiniApp();
+    gramPayParams();
+    mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    mockSendTransaction.mockResolvedValue({ boc: "te6cckGramBoc" });
+    vi.mocked(submitPayment).mockResolvedValue({
+      payment: {
+        id: "pay_1",
+        status: "verified",
+        amount_usd: 5,
+        token: "gram",
+        chain_id: "ton",
+        plan_id: "starter",
+        tx_hash: "te6cckGramBoc",
+      },
+    });
+
+    render(<PayPage />);
+    const payButton = await screen.findByRole("button", { name: "Pay $5.00 with Telegram Money" });
+    await waitFor(() => expect(payButton).toBeEnabled());
+    await user.click(payButton);
+
+    expect(await screen.findByText("Paid $5.00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Return to Telegram" })).toBeInTheDocument();
+    expect(window.Telegram?.WebApp?.close).not.toHaveBeenCalled();
   });
 });

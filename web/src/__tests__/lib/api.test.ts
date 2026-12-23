@@ -174,7 +174,7 @@ describe("API client", () => {
       });
     });
 
-    it("throws Authentication required on 401", async () => {
+    it("maps Authentication required on 401 to payer copy", async () => {
       mockFetch.mockResolvedValue({
         ok: false,
         status: 401,
@@ -188,7 +188,40 @@ describe("API client", () => {
           uid: "42",
           plan: "starter",
         }),
-      ).rejects.toThrow("Authentication required");
+      ).rejects.toThrow("This payment link expired. Return to the bot and tap Pay again.");
+    });
+  });
+
+  describe("submitPayment Gram pending", () => {
+    const gramReq = {
+      txHash: "boc",
+      chainId: "ton" as const,
+      token: "gram" as const,
+      idType: "tg" as const,
+      uid: "123",
+      quoteId: "pi_gram_quote",
+    };
+
+    it("returns a pending result for HTTP 202", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 202,
+        json: () => Promise.resolve({
+          status: "pending",
+          payment: {
+            id: "pi_gram_quote",
+            status: "pending",
+            amount_usd: 5,
+            token: "gram",
+            chain_id: "ton",
+            tx_hash: "boc",
+          },
+        }),
+      });
+
+      const result = await submitPayment(gramReq);
+      expect(result.status).toBe("pending");
+      expect(result.payment.status).toBe("pending");
     });
   });
 
@@ -220,6 +253,22 @@ describe("API client", () => {
         body: JSON.stringify(locateReq),
       });
       expect(result).toEqual({ txHash: "located_hash" });
+    });
+
+    it("treats a missing transfer as a pending locate", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 404,
+        json: () => Promise.resolve({ status: "pending", error: "Transfer not found yet" }),
+      });
+      await expect(
+        locateGramTransfer({
+          quoteId: "pi_gram_quote",
+          chainId: "ton",
+          idType: "tg",
+          uid: "42",
+        }),
+      ).rejects.toMatchObject({ pending: true });
     });
   });
 });

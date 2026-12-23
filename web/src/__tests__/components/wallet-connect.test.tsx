@@ -530,15 +530,16 @@ describe("WalletConnect", () => {
   it("renders a single Pay with Telegram Money CTA in a Mini App Gram checkout", () => {
     enableTelegramMiniApp();
     render(<WalletConnect {...gramMiniAppProps} />);
-    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Other TON wallet" })).toBeInTheDocument();
     expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 
-  it("keeps Connect TON Wallet for Gram checkout outside Telegram", () => {
+  it("uses the same primary Telegram Money CTA for Gram checkout outside Telegram", () => {
     render(<WalletConnect {...gramMiniAppProps} />);
-    expect(screen.getByText("Connect TON Wallet")).toBeInTheDocument();
-    expect(screen.queryByText("Pay with Telegram Money")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" })).toBeInTheDocument();
+    expect(screen.queryByText("Connect TON Wallet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Other TON wallet" })).not.toBeInTheDocument();
   });
 
   it("sends a Gram transfer with a pi_ comment BOC from the Mini App CTA", async () => {
@@ -550,7 +551,7 @@ describe("WalletConnect", () => {
     const onTxSent = vi.fn();
     render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
 
     expect(buildGramTransferMessage).toHaveBeenCalledWith({
       toAddress: "EQGramWallet",
@@ -567,16 +568,17 @@ describe("WalletConnect", () => {
     expect(onTxSent).toHaveBeenCalledWith("te6cckGramBoc");
   });
 
-  it("disables Pay with Telegram Money when the Gram quote is missing", () => {
+  it("shows Getting price while the Gram quote is missing", () => {
     enableTelegramMiniApp();
     render(
       <WalletConnect
         {...gramMiniAppProps}
         gramNanograms={undefined}
         gramComment={undefined}
+        gramQuoteLoading
       />,
     );
-    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Getting price…" })).toBeDisabled();
   });
 
   it("opens the Telegram wallet modal on mainnet when Mini App Gram is disconnected", async () => {
@@ -584,7 +586,7 @@ describe("WalletConnect", () => {
     enableTelegramMiniApp();
     render(<WalletConnect {...gramMiniAppProps} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
     expect(mockOpenSingleWalletModal).toHaveBeenCalledWith("telegram");
     expect(mockOpenModal).not.toHaveBeenCalled();
   });
@@ -595,7 +597,7 @@ describe("WalletConnect", () => {
     mockHasSingleWalletModal = false;
     render(<WalletConnect {...gramMiniAppProps} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
     expect(mockOpenModal).toHaveBeenCalled();
     expect(mockOpenSingleWalletModal).not.toHaveBeenCalled();
   });
@@ -605,7 +607,7 @@ describe("WalletConnect", () => {
     enableTelegramMiniApp();
     render(<WalletConnect {...gramMiniAppProps} chain="ton_testnet" />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
     expect(mockOpenModal).toHaveBeenCalled();
     expect(mockOpenSingleWalletModal).not.toHaveBeenCalled();
   });
@@ -616,14 +618,14 @@ describe("WalletConnect", () => {
     const onTxSent = vi.fn();
     render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
     expect(screen.getByText("Sending...")).toBeInTheDocument();
 
     act(() => {
       emitModalClosed("action-cancelled");
     });
 
-    const payButton = screen.getByRole("button", { name: "Pay with Telegram Money" });
+    const payButton = screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" });
     expect(payButton).toBeEnabled();
     expect(onTxSent).not.toHaveBeenCalled();
     expect(mockSendTransaction).not.toHaveBeenCalled();
@@ -639,9 +641,9 @@ describe("WalletConnect", () => {
     const onStatus = vi.fn();
     render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} onStatus={onStatus} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
-    expect(onStatus).toHaveBeenCalledWith("error", "Transaction cancelled");
-    expect(screen.getByRole("button", { name: "Pay with Telegram Money" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
+    expect(onStatus).not.toHaveBeenCalledWith("error", "Transaction cancelled");
+    expect(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" })).toBeEnabled();
     expect(onTxSent).not.toHaveBeenCalled();
   });
 
@@ -652,7 +654,7 @@ describe("WalletConnect", () => {
     const onTxSent = vi.fn();
     const { rerender } = render(<WalletConnect {...gramMiniAppProps} onTxSent={onTxSent} />);
 
-    await user.click(screen.getByRole("button", { name: "Pay with Telegram Money" }));
+    await user.click(screen.getByRole("button", { name: "Pay $10.00 with Telegram Money" }));
     expect(mockSendTransaction).not.toHaveBeenCalled();
 
     mockTonAddress = "0:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";

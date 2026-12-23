@@ -92,6 +92,9 @@ export interface PaymentResult {
     plan_id?: string;
     tx_hash: string;
   };
+  status?: "pending" | "verified" | "failed";
+  reason?: string;
+  message?: string;
   error?: string;
 }
 

@@ -4,8 +4,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://pay.agentlabs.cc"),
-  title: "Pay with Crypto - OpenClaw",
-  description: "Pay for your OpenClaw subscription with USDC or USDT",
+  title: "Pay — AgentLabs",
+  description: "Pay with Telegram Money, USDC, or USDT",
   keywords: [
     "crypto payments",
     "USDC",

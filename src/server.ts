@@ -376,9 +376,18 @@ export function createApp(injectedDb?: DB) {
     if (!quote || quote.token !== "gram") {
       return c.json({ error: "Gram quote not found" }, 404);
     }
+    // Pending quotes (including those waiting on Toncenter indexing) stay
+    // locatable so checkout can poll until the transfer is masterchain-final.
+    if (quote.status === "succeeded" && quote.tx_hash) {
+      return c.json({ txHash: quote.tx_hash, comment: quote.stripe_id, status: "verified" });
+    }
     const found = await findTonNativeTransferByComment(body.quoteId, body.chainId, config);
     if (!found.ok) {
-      return c.json({ error: "Transfer not found yet", reason: found.reason }, 404);
+      return c.json({
+        status: "pending",
+        error: "Transfer not found yet",
+        reason: found.reason,
+      }, 404);
     }
     return c.json({ txHash: found.transfer.txHash, comment: found.transfer.comment });
   });
@@ -589,18 +598,26 @@ export function createApp(injectedDb?: DB) {
     }
 
     const existing = await getPaymentByTx(appDb, body.txHash, body.chainId);
-    if (existing) {
+    // A pending quote may already hold this hash from an earlier submit that
+    // returned 202 while Toncenter had not indexed the transfer yet. Re-check
+    // instead of treating that retry as a duplicate.
+    const retryingPendingQuote = Boolean(
+      existing && existing.id === quote.stripe_id && existing.status === "pending",
+    );
+    if (existing && !retryingPendingQuote) {
       return c.json({ error: "Transaction already submitted", payment: existing }, 409);
     }
 
-    try {
-      await attachTxToPaymentIntent(appDb, quote.stripe_id, body.txHash, body.chainId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("duplicate key") || msg.includes("unique constraint")) {
-        return c.json({ error: "Transaction already submitted" }, 409);
+    if (!retryingPendingQuote) {
+      try {
+        await attachTxToPaymentIntent(appDb, quote.stripe_id, body.txHash, body.chainId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("duplicate key") || msg.includes("unique constraint")) {
+          return c.json({ error: "Transaction already submitted" }, 409);
+        }
+        throw err;
       }
-      throw err;
     }
 
     const paymentId = quote.stripe_id;
@@ -608,8 +625,7 @@ export function createApp(injectedDb?: DB) {
     try {
       const native = await verifyTonNativeTransfer(body.txHash, body.chainId, config);
       if (!native.ok) {
-        await markPaymentFailed(appDb, paymentId);
-        const updated = await getPaymentById(appDb, paymentId);
+        const pendingReasons = new Set(["not_found", "unconfirmed"]);
         const reasonText: Record<string, string> = {
           not_found: "Transfer not found or not to our wallet",
           unconfirmed: "Transaction is not masterchain-final",
@@ -618,6 +634,20 @@ export function createApp(injectedDb?: DB) {
           aborted: "Transfer was aborted",
           no_wallet: "No wallet configured for chain",
         };
+        // TON Connect returns a signed BOC before Toncenter indexes the
+        // transfer / masterchain finality. Keep the quote pending so the
+        // payer can retry, locate, or poll until the transfer is final.
+        if (pendingReasons.has(native.reason)) {
+          const pending = await getPaymentById(appDb, paymentId);
+          return c.json({
+            status: "pending",
+            reason: native.reason,
+            message: reasonText[native.reason],
+            payment: pending,
+          }, 202);
+        }
+        await markPaymentFailed(appDb, paymentId);
+        const updated = await getPaymentById(appDb, paymentId);
         return c.json({ payment: updated, error: reasonText[native.reason] ?? "Transfer not found or not to our wallet" }, 400);
       }
 
@@ -695,10 +725,15 @@ export function createApp(injectedDb?: DB) {
       return c.json({ payment: verified });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      await markPaymentFailed(appDb, paymentId);
+      // Toncenter / network errors are not a terminal payment failure. Leave
+      // the quote pending so a later retry can verify once the indexer recovers.
       return c.json(
-        { error: `Verification failed: ${msg}`, payment: await getPaymentById(appDb, paymentId) },
-        500,
+        {
+          status: "pending",
+          error: `Verification failed: ${msg}`,
+          payment: await getPaymentById(appDb, paymentId),
+        },
+        202,
       );
     }
   }
